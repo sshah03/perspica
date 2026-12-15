@@ -384,6 +384,21 @@ impl Stamp {
         parts.join(" · ")
     }
 
+    /// The check's title when the author posted nothing. What it found comes first, so the checks list
+    /// says at a glance whether there's anything to look at.
+    pub fn structural_headline(&self) -> String {
+        let mut parts = vec![if self.annotations.is_empty() {
+            "Nothing to flag".to_string()
+        } else {
+            format!("{} may need updating", plural(self.annotations.len(), "place", "places"))
+        }];
+        parts.push(format!("{} changed", plural(self.files, "file", "files")));
+        if self.mechanical_lines > 0 {
+            parts.push(format!("{} of {} changed lines are mechanical", group_digits(self.mechanical_lines), group_digits(self.changed_lines)));
+        }
+        parts.join(" · ")
+    }
+
     /// Identifies the quiz, so answers to an older one don't count for a new one.
     pub fn quiz_id(&self) -> String {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -1080,14 +1095,17 @@ pub fn check_run(stamp: Option<&Stamp>, head: &str, graded: &[Graded], own: Opti
     let Some(s) = stamp else {
         let own = own?;
         let mut out = vec!["perspica's structural review of this pull request. It uses no model and sends nothing anywhere.\n".to_string()];
+        if own.annotations.is_empty() {
+            out.push("Nothing to flag. No reference or call in the repository looks broken by this change.\n".to_string());
+        }
         out.push(glance(own));
         for sec in own.sections(true) { section(&mut out, sec); }
         out.push(format!("The author can add what each change is for, risks, lessons and a quiz by running `perspica --pr {pr} --post` on their machine. [About perspica]({HOME})"));
         if rules.author_quiz {
             out.insert(0, format!("> {AUTHOR_RULE} To take it, run `perspica --pr {pr} --web`, take the quiz in Learn, then Post to the pull request.\n"));
-            return Some(CheckRun { status: "in_progress", conclusion: None, title: format!("Waiting on the author's quiz · {}", own.headline()), summary: fit_summary(out.join("\n")), annotations: cap(&own.annotations) });
+            return Some(CheckRun { status: "in_progress", conclusion: None, title: format!("Waiting on the author's quiz · {}", own.structural_headline()), summary: fit_summary(out.join("\n")), annotations: cap(&own.annotations) });
         }
-        return Some(CheckRun { status: "completed", conclusion: Some("success"), title: own.headline(), summary: fit_summary(out.join("\n")), annotations: cap(&own.annotations) });
+        return Some(CheckRun { status: "completed", conclusion: Some("success"), title: own.structural_headline(), summary: fit_summary(out.join("\n")), annotations: cap(&own.annotations) });
     };
     let passed: Vec<&Graded> = graded.iter().filter(|g| g.passed()).collect();
     let by = if passed.is_empty() { String::new() } else { format!("Quiz passed by {}", passed.iter().map(|g| g.user.clone()).collect::<Vec<_>>().join(", ")) };
@@ -1718,9 +1736,15 @@ mod tests {
         let own = Stamp { sha: "h".into(), files: 3, changed_lines: 40, mechanical_lines: 12, ..Default::default() };
         let c = check_run(None, "h", &[], Some(&own), 7, RepoRules::default()).unwrap();
         assert_eq!(c.conclusion, Some("success"), "a required check that only informs mustn't block");
-        assert_eq!(c.title, "3 files changed · 12 of 40 changed lines are mechanical");
+        assert_eq!(c.title, "Nothing to flag · 3 files changed · 12 of 40 changed lines are mechanical");
+        assert!(c.summary.contains("Nothing to flag."));
         assert!(c.summary.contains("perspica --pr 7 --post"));
         assert!(c.summary.contains("3 files changed. 12 of 40 changed lines are mechanical (formatting, renames, moved code), and 0 are tests."), "{}", c.summary);
+
+        let flagged = Stamp { annotations: vec![Annotation { path: "b.rs".into(), line: 9, ..Default::default() }; 2], ..own };
+        let c = check_run(None, "h", &[], Some(&flagged), 7, RepoRules::default()).unwrap();
+        assert_eq!(c.title, "2 places may need updating · 3 files changed · 12 of 40 changed lines are mechanical");
+        assert!(!c.summary.contains("Nothing to flag"));
     }
 
     #[test]
@@ -1832,5 +1856,8 @@ mod tests {
         assert!(a.contains("github.event.action == 'created' && github.event.comment.user.type != 'Bot'"), "edits and the bot's own replies get no 👀");
         assert!(a.contains("PERSPICA_REQUIRE_AUTHOR_QUIZ: ${{ inputs.require-author-quiz }}"));
         assert!(!a.contains("ref: ${{ github.event.pull_request.head"), "never checks out the PR's code as the workspace");
+        // So does the workflow the README tells people to copy.
+        let readme = include_str!("../../../README.md");
+        assert!(readme.contains(&format!("uses: sshah03/perspica@v{v}")), "the README's workflow names this release");
     }
 }
