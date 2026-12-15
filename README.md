@@ -302,7 +302,7 @@ Viewer shortcuts: `j`/`k` next/previous change · `n`/`p` next/previous file or 
 crates/perspica-core/src   parser · diff · classify · cross_file · annotate · roles · flow · languages/
 crates/perspica-cli/src    main · git · sessions · intel · llm · deep · web · render_tty · learn · decisions · github
 crates/perspica-cli/web    the viewer (no build step)
-crates/perspica-cli/prompts  Learn's prompts, which teach-me's briefs follow (scripts/teach-me-drift.py shows where they differ)
+crates/perspica-cli/prompts  Learn's prompts, shared with teach-me (scripts/teach-me-sync.py writes its briefs from them)
 tests/fixtures             change-type fixtures, and real PRs from other projects (tests/fixtures/real)
 ```
 

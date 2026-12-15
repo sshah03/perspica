@@ -7,6 +7,7 @@
 use crate::intel::{self, IntelInput};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::sync::LazyLock;
 
 /// Concepts by the size of the real change: small fixes teach one idea at most.
 fn max_concepts(changed_lines: usize) -> usize {
@@ -188,9 +189,26 @@ struct RawQuestion {
     explanation: Option<String>,
 }
 
-const OUTLINE_SPEC: &str = include_str!("../prompts/learn/outline.md").trim_ascii_end();
+/// perspica's text of a prompt it shares with teach-me. Text in [[p:...]] is only for perspica and text in
+/// [[t:...]] only for teach-me. scripts/teach-me-sync.py writes teach-me's text.
+fn ours(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find("[[") {
+        out.push_str(&rest[..i]);
+        let end = i + rest[i..].find("]]").expect("every [[ span in the prompts is closed");
+        if rest[i + 2..].starts_with("p:") {
+            out.push_str(&rest[i + 4..end]);
+        }
+        rest = &rest[end + 2..];
+    }
+    out.push_str(rest);
+    out.trim().to_string()
+}
 
-const LESSON_SPEC: &str = include_str!("../prompts/learn/lesson.md").trim_ascii_end();
+static OUTLINE_SPEC: LazyLock<String> = LazyLock::new(|| ours(include_str!("../prompts/learn/outline.md")));
+
+static LESSON_SPEC: LazyLock<String> = LazyLock::new(|| ours(include_str!("../prompts/learn/lesson.md")));
 
 const NO_VISUAL: &str = "VISUAL: none for this concept. Leave \"interactive\" as null and write no HTML. \
     The text and the sources carry it.";
@@ -211,7 +229,7 @@ fn visual_guidance(kind: &str) -> &'static str {
     }
 }
 
-const VISUAL_RULES: &str = include_str!("../prompts/learn/figure.md").trim_ascii_end();
+static VISUAL_RULES: LazyLock<String> = LazyLock::new(|| ours(include_str!("../prompts/learn/figure.md")));
 
 fn visual_section(kind: &str) -> String {
     if !KINDS.contains(&kind) {
@@ -223,7 +241,7 @@ fn visual_section(kind: &str) -> String {
 /// What the checking pass returns when the draft needs no changes.
 pub const NO_CHANGES: &str = "===NO CHANGES===";
 
-const VERIFY_SPEC: &str = include_str!("../prompts/learn/check.md").trim_ascii_end();
+static VERIFY_SPEC: LazyLock<String> = LazyLock::new(|| ours(include_str!("../prompts/learn/check.md")));
 
 /// The prompt for the checking pass: the lesson's own prompt (so it sees the same code and rules), then the draft.
 pub fn verify_prompt(lesson_prompt: &str, draft: &str) -> String {
@@ -394,11 +412,12 @@ pub fn lesson_prompt(input: &IntelInput<'_>, concept: &Concept, others: &[&str],
         "You are teaching one concept behind a code change to the developers reviewing it, so they can judge the \
          change with confidence.\n\n\
          CONCEPT: {} ({})\nWHY IT'S HERE: {}\n{alternatives}{others}\n\
-         {}CHANGES (id [type] location name: detail):\n{}\n\nCODE (the changed code where this concept appears):\n{}\n\n{LESSON_SPEC}\n\n{}",
+         {}CHANGES (id [type] location name: detail):\n{}\n\nCODE (the changed code where this concept appears):\n{}\n\n{}\n\n{}",
         concept.title, concept.kind, concept.why_here,
         author_and_requirements(input),
         intel::build_entry_listing(input),
         intel::build_rich_context_only(input.results, input.sources, only, input.budget),
+        &*LESSON_SPEC,
         visual_section(&concept.visual),
     ).replace("REPO_URL", repo_url.filter(|r| r.starts_with("https://github.com/")).unwrap_or("not available"))
 }
@@ -659,6 +678,17 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn prompts_shared_with_teach_me_render_ours() {
+        for spec in [&*OUTLINE_SPEC, &*LESSON_SPEC, &*VISUAL_RULES, &*VERIFY_SPEC] {
+            assert!(!spec.contains("[[") && !spec.contains("]]"), "every span is resolved");
+            assert!(!spec.contains("lesson-cN") && !spec.contains("## "), "nothing from teach-me's briefs: {}", &spec[..80]);
+        }
+        assert!(OUTLINE_SPEC.contains("MAX_CONCEPTS") && OUTLINE_SPEC.starts_with("OUTPUT:"));
+        assert!(VERIFY_SPEC.starts_with("CHECK THE DRAFT") && VERIFY_SPEC.contains("NO_CHANGES"));
+        assert!(VISUAL_RULES.contains("KIND") && LESSON_SPEC.contains("REPO_URL"));
+    }
 
     fn sources() -> Vec<String> {
         vec!["src/ring.rs".into()]
