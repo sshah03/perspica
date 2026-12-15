@@ -68,6 +68,10 @@ struct Cli {
     #[arg(long)]
     show_noise: bool,
 
+    /// Print new and deleted files in full in the terminal (by default the first 40 lines)
+    #[arg(long)]
+    full_diff: bool,
+
     // -- Git integration --
     /// Diff staged changes
     #[arg(long)]
@@ -478,7 +482,7 @@ fn main() {
             eprintln!("Wrote {}", cli.out.display());
         }
         "web" => rt.block_on(web::serve(multi, cli.port, provider, detect, !cli.no_open, key, share)),
-        _ => render_tty::render_multi(&multi, !cli.no_color, cli.show_noise),
+        _ => render_tty::render_multi(&multi, !cli.no_color, cli.show_noise, cli.full_diff),
     }
 }
 

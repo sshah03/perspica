@@ -6,11 +6,17 @@ use perspica_core::roles::FileRole;
 
 /// Reading-order lines shown before truncating.
 const MAX_READING_STEPS: usize = 30;
+/// Above this many symbols added (or removed) in one file, the list shows them on one line.
+const FOLD_ADDED: usize = 5;
+/// Names shown on that line.
+const FOLDED_NAMES: usize = 8;
+/// Lines of a new or deleted file printed before the rest is cut, without --full-diff.
+const WHOLE_FILE_LINES: usize = 40;
 
 const CONTEXT_LINES: usize = 3;
 const DIVIDER: &str = "────────────────────────────────────────────────────────────";
 
-pub fn render_multi(multi: &MultiFileResult, color: bool, show_noise: bool) {
+pub fn render_multi(multi: &MultiFileResult, color: bool, show_noise: bool, full_diff: bool) {
     colored::control::set_override(color);
     println!();
 
@@ -150,8 +156,16 @@ pub fn render_multi(multi: &MultiFileResult, color: bool, show_noise: bool) {
         if !result.review.parsed && !result.review.generated && file.language == "Unknown" {
             println!("    {}", "not semantically analyzed (unsupported language)".dimmed());
         }
+        // A new or deleted file is all one change, and printing it whole buries everything after it.
+        let whole = matches!(file.status.as_str(), "A" | "D") && !full_diff;
+        let mut budget = if whole { WHOLE_FILE_LINES } else { usize::MAX };
         for hunk in &result.hunks {
-            render_hunk(hunk, show_noise);
+            budget = render_hunk(hunk, show_noise, budget);
+        }
+        if budget == 0 {
+            let shown = WHOLE_FILE_LINES.min(fa + fd);
+            let what = if file.status == "A" { "new" } else { "deleted" };
+            println!("         {}", format!("⋮ {} more lines of this {what} file (--full-diff to print them, or --web) ⋮", (fa + fd).saturating_sub(shown)).dimmed());
         }
         println!();
     }
@@ -313,8 +327,22 @@ fn render_manifest(multi: &MultiFileResult) {
         for e in &m.extracted_functions {
             println!("    {}  {} → [{}]", "⊕".magenta().bold(), e.original_name.magenta(), e.extracted_names.join(" + ").magenta().bold());
         }
-        for l in m.logic_changes.iter().filter(|e| !is_test(e.id)) {
+        let logic: Vec<_> = m.logic_changes.iter().filter(|e| !is_test(e.id)).collect();
+        let whole = |what: &str| -> Vec<&perspica_core::manifest::LogicChangeEntry> {
+            let list: Vec<_> = logic.iter().copied().filter(|l| l.description == what).collect();
+            if list.len() > FOLD_ADDED { list } else { vec![] }
+        };
+        let (added, removed) = (whole("added"), whole("removed"));
+        for l in &logic {
+            if (l.description == "added" && !added.is_empty()) || (l.description == "removed" && !removed.is_empty()) {
+                continue;
+            }
             println!("    {}  {}: {}{}", "Δ".white().bold(), l.name.white().bold(), l.description.dimmed(), loc(&l.location));
+        }
+        for (list, what) in [(&added, "added"), (&removed, "removed")] {
+            let Some(first) = list.first() else { continue };
+            println!("    {}  {} {} {}{}", "Δ".white().bold(), format!("{} symbols", list.len()).white().bold(), what,
+                folded(list).dimmed(), loc(&first.location));
         }
         for r in m.renames.iter().filter(|e| !is_test(e.id)) {
             println!("    {}  {} {} {}{}", "↔".cyan(), r.old_name.cyan(), "→".dimmed(), r.new_name.cyan().bold(),
@@ -335,7 +363,34 @@ fn render_manifest(multi: &MultiFileResult) {
     }
 }
 
-fn render_hunk(hunk: &DiffHunk, show_noise: bool) {
+/// One line for many added or removed symbols: how many of each kind, then names, types first.
+fn folded(list: &[&perspica_core::manifest::LogicChangeEntry]) -> String {
+    use perspica_core::manifest::SymbolKind as K;
+    let rank = |k: K| match k {
+        K::Type | K::Class => 0,
+        K::Function | K::Module => 1,
+        K::Method => 2,
+        K::Variable | K::Import => 3,
+    };
+    let mut counts = [0usize; 4];
+    for l in list {
+        counts[rank(l.kind)] += 1;
+    }
+    let kinds: Vec<String> = counts.iter().zip(["type", "function", "method", "other"]).filter(|(n, _)| **n > 0)
+        .map(|(n, k)| format!("{n} {k}{}", pl(*n))).collect();
+    let mut sorted: Vec<_> = list.to_vec();
+    sorted.sort_by_key(|l| rank(l.kind));
+    let names: Vec<&str> = sorted.iter().take(FOLDED_NAMES).map(|l| l.name.as_str()).collect();
+    let more = list.len().saturating_sub(FOLDED_NAMES);
+    let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+    format!("({}): {}{more}", kinds.join(", "), names.join(", "))
+}
+
+/// Prints the hunk, at most `budget` diff lines of it, and returns what's left of the budget.
+fn render_hunk(hunk: &DiffHunk, show_noise: bool, mut budget: usize) -> usize {
+    if budget == 0 {
+        return 0;
+    }
     let (a, d) = count(std::slice::from_ref(hunk));
     let header = format!(
         "@@ -{},{} +{},{} @@",
@@ -346,7 +401,7 @@ fn render_hunk(hunk: &DiffHunk, show_noise: bool) {
     );
     if let (Some(noise), false) = (hunk.noise, show_noise) {
         println!("    {}  {}", header.blue().dimmed(), format!("~ {} line{}, {}", a + d, pl(a + d), noise_label(noise)).dimmed().italic());
-        return;
+        return budget;
     }
     if hunk.test {
         println!("    {}  {}", header.blue().dimmed(), "test".yellow().dimmed());
@@ -362,6 +417,10 @@ fn render_hunk(hunk: &DiffHunk, show_noise: bool) {
             hidden += 1;
             continue;
         }
+        if budget == 0 {
+            return 0;
+        }
+        budget -= 1;
         if hidden > 0 {
             println!("         {}", format!("⋮ {hidden} lines hidden ⋮").dimmed());
             hidden = 0;
@@ -393,6 +452,7 @@ fn render_hunk(hunk: &DiffHunk, show_noise: bool) {
     if hidden > 0 {
         println!("         {}", format!("⋮ {hidden} lines hidden ⋮").dimmed());
     }
+    budget
 }
 
 fn tag(ch: &Change) -> String {
