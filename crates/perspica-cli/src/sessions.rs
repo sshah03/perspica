@@ -63,7 +63,7 @@ impl SessionContext {
 /// sent in that window. A committed change bounds the window at its commit time:
 /// later prompts can't have produced it.
 pub fn find(root: &Path, changed: &[String], since: i64, until: Option<i64>) -> SessionContext {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = std::env::home_dir();
     let dir = |var: &str, default: &str| std::env::var_os(var).map(PathBuf::from).or_else(|| home.as_ref().map(|h| h.join(default)));
     let claude = dir("CLAUDE_CONFIG_DIR", ".claude").map(|d| d.join("projects"));
     let codex = dir("CODEX_HOME", ".codex").map(|d| d.join("sessions"));
@@ -179,7 +179,7 @@ const TRACE_RESULT_MAX: usize = 600;
 
 /// Everything said and done in the sessions behind a change, oldest first, cut to fit `budget` characters.
 pub fn trace(root: &Path, changed: &[String], since: i64, until: Option<i64>, budget: usize) -> Vec<TraceEvent> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = std::env::home_dir();
     let dir = |var: &str, default: &str| std::env::var_os(var).map(PathBuf::from).or_else(|| home.as_ref().map(|h| h.join(default)));
     let claude = dir("CLAUDE_CONFIG_DIR", ".claude").map(|d| d.join("projects"));
     let codex = dir("CODEX_HOME", ".codex").map(|d| d.join("sessions"));
@@ -337,7 +337,7 @@ impl PathMatchers {
 
     /// Whether the command `cd`s to a directory outside the repository.
     fn cds_elsewhere(&self, cmd: &str) -> bool {
-        let home = std::env::var("HOME").unwrap_or_default();
+        let home = std::env::home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
         cmd.match_indices("cd ").any(|(i, _)| {
             if cmd[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '-') {
                 return false;

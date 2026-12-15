@@ -89,7 +89,8 @@ fn dir() -> Option<PathBuf> {
         Some(g) => Some(PathBuf::from(g).join("perspica")),
         None => {
             let base = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from)
-                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
+                .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+                .or_else(|| std::env::home_dir().map(|h| h.join(".cache")))?;
             Some(base.join("perspica"))
         }
     }
