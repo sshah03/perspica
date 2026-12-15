@@ -276,15 +276,7 @@ async fn analyze(state: Arc<AppState>, req: AnalyzeRequest) -> (StatusCode, Json
             result.llm_provider = Some(provider.name().to_string());
             result.llm_model = Some(provider.model().to_string());
             result.llm_saved_at = None;
-            crate::saved::save(&state.key, &crate::saved::SavedAnalysis {
-                provider: provider.name().to_string(),
-                model: provider.model().to_string(),
-                depth: if deep_mode { "thorough" } else { "standard" }.into(),
-                saved_at: crate::saved::now(),
-                groups: d.groups.clone(),
-                summary: d.summary.clone(),
-                concerns: d.concerns.clone(),
-            });
+            crate::saved::save(&state.key, &crate::saved::SavedAnalysis::of(&result, provider.name(), provider.model(), deep_mode));
             (StatusCode::OK, Json(serde_json::json!({
                 "groups": d.groups,
                 "summary": d.summary,

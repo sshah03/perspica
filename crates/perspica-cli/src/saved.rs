@@ -5,6 +5,7 @@
 
 use crate::{decisions, github, intel, learn, MultiFileResult};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// Saved analyses (and saved lessons) kept per directory; older ones are removed.
@@ -22,10 +23,46 @@ pub struct SavedAnalysis {
     pub summary: String,
     #[serde(default)]
     pub concerns: Vec<String>,
+    /// The perspica version that made it.
+    #[serde(default)]
+    pub version: String,
+    /// What each change id in `groups` stands for. A newer perspica may number the changes
+    /// differently, and this is how the groups find them again.
+    #[serde(default)]
+    pub entries: BTreeMap<u32, String>,
 }
 
-/// Identifies a diff: the perspica version (entry ids depend on it) and every
-/// file's paths and contents. Stable across runs (FNV-1a, not std's hasher).
+impl SavedAnalysis {
+    /// The analysis now in `multi`, ready to save.
+    pub fn of(multi: &MultiFileResult, provider: &str, model: &str, deep: bool) -> Self {
+        let sources = multi.file_sources();
+        SavedAnalysis {
+            provider: provider.to_string(),
+            model: model.to_string(),
+            depth: if deep { "thorough" } else { "standard" }.into(),
+            saved_at: now(),
+            groups: multi.intent_groups.clone().unwrap_or_default(),
+            summary: multi.summary.clone().unwrap_or_default(),
+            concerns: multi.concerns.clone(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            entries: intel::entry_signatures(&input(multi, &sources)),
+        }
+    }
+}
+
+fn input<'a>(multi: &'a MultiFileResult, sources: &'a [(String, String, String)]) -> intel::IntelInput<'a> {
+    intel::IntelInput {
+        results: &multi.results,
+        sources,
+        cross_file: &multi.cross_file,
+        author_context: None,
+        requirements: &[],
+        budget: None,
+    }
+}
+
+/// Identifies a diff by every file's paths and contents. Stable across runs (FNV-1a, not
+/// std's hasher). It leaves out the perspica version, so saved work outlives an upgrade.
 pub fn key(multi: &MultiFileResult) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut feed = |bytes: &[u8]| {
@@ -34,7 +71,6 @@ pub fn key(multi: &MultiFileResult) -> String {
             h = h.wrapping_mul(0x0100_0000_01b3);
         }
     };
-    feed(env!("CARGO_PKG_VERSION").as_bytes());
     for f in &multi.files {
         feed(f.old_path.as_bytes());
         feed(f.new_path.as_bytes());
@@ -63,8 +99,16 @@ fn path(kind: &str, key: &str) -> Option<PathBuf> {
     Some(dir()?.join(format!("{kind}-{key}.json")))
 }
 
-pub fn load(key: &str) -> Option<SavedAnalysis> {
-    read("analysis", key)
+/// The saved analysis of this diff, with its groups moved onto this run's change ids. None when
+/// there's none, or when this perspica sees the diff too differently for it to still fit.
+pub fn load(key: &str, multi: &MultiFileResult) -> Option<SavedAnalysis> {
+    let mut s: SavedAnalysis = read("analysis", key)?;
+    if s.entries.is_empty() {
+        return None;
+    }
+    let sources = multi.file_sources();
+    s.groups = intel::remap_groups(&s.groups, &s.entries, &input(multi, &sources))?;
+    Some(s)
 }
 
 pub fn save(key: &str, analysis: &SavedAnalysis) {

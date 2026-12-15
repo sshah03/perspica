@@ -421,7 +421,7 @@ fn main() {
     // when it came from the same model and depth (unless --fresh).
     let key = saved::key(&multi);
     let mut reused = false;
-    if let Some(s) = saved::load(&key).filter(|_| !cli.fresh) {
+    if let Some(s) = saved::load(&key, &multi).filter(|_| !cli.fresh) {
         let matches = cli.model.as_deref().is_none_or(|m| m == s.model) && (!cli.deep || s.depth == "thorough");
         if wants_llm && matches {
             eprintln!("Using the saved analysis of this diff by {} from {}; --fresh to run it again.", s.model, ago(s.saved_at));
@@ -448,16 +448,8 @@ fn main() {
 
     // Render
     if wants_llm && multi.llm_error.is_none() {
-        if let (Some(groups), Some(p)) = (&multi.intent_groups, &provider) {
-            saved::save(&key, &saved::SavedAnalysis {
-                provider: p.name().to_string(),
-                model: p.model().to_string(),
-                depth: if cli.deep { "thorough" } else { "standard" }.into(),
-                saved_at: saved::now(),
-                groups: groups.clone(),
-                summary: multi.summary.clone().unwrap_or_default(),
-                concerns: multi.concerns.clone(),
-            });
+        if let (Some(_), Some(p)) = (&multi.intent_groups, &provider) {
+            saved::save(&key, &saved::SavedAnalysis::of(&multi, p.name(), p.model(), cli.deep));
         }
     }
 

@@ -199,6 +199,68 @@ pub fn build_prompt(input: &IntelInput<'_>, extra: Option<&str>) -> String {
     )
 }
 
+/// What each change id stands for, so a saved analysis can find its changes again after an
+/// upgrade renumbers them. Made of the file, kind, place and text, which don't depend on the id.
+pub fn entry_signatures(input: &IntelInput<'_>) -> BTreeMap<u32, String> {
+    all_entries(input).into_iter().map(|e| (e.id, signature(&e, input))).collect()
+}
+
+fn signature(e: &Entry, input: &IntelInput<'_>) -> String {
+    let file = e.file.and_then(|i| input.sources.get(i)).map(|s| s.0.as_str()).unwrap_or("");
+    format!("{file}|{}|{}|{}", e.kind, e.loc, e.text)
+}
+
+/// Moves saved groups onto this run's change ids. Changes the saved analysis didn't cover go in
+/// "Other changes", and the mechanical group is made again. None when too few of the saved
+/// changes are still there for the analysis to describe this diff.
+pub fn remap_groups(groups: &[IntentGroup], saved: &BTreeMap<u32, String>, input: &IntelInput<'_>) -> Option<Vec<IntentGroup>> {
+    let entries = all_entries(input);
+    let by_sig: std::collections::HashMap<String, u32> = entries.iter().map(|e| (signature(e, input), e.id)).collect();
+    let desc: BTreeMap<u32, String> = entries.iter().map(|e| (e.id, e.description())).collect();
+    let real: HashSet<u32> = entries.iter().filter(|e| !e.mechanical).map(|e| e.id).collect();
+    let new_id = |id: &u32| saved.get(id).and_then(|s| by_sig.get(s)).copied().filter(|n| real.contains(n));
+    let describe = |ids: &[u32]| -> Vec<String> { ids.iter().map(|id| desc[id].clone()).collect() };
+
+    let old: Vec<u32> = groups.iter().filter(|g| !g.mechanical).flat_map(|g| g.entry_ids.iter().copied()).collect();
+    let found = old.iter().filter(|id| new_id(id).is_some()).count();
+    if found * 2 < old.len() {
+        return None;
+    }
+    let mut seen: HashSet<u32> = HashSet::new();
+    let mut out = Vec::new();
+    for g in groups.iter().filter(|g| !g.mechanical && g.label != "Other changes") {
+        let sub_groups: Vec<SubGroup> = g.sub_groups.iter()
+            .map(|s| {
+                let ids: Vec<u32> = s.entry_ids.iter().filter_map(new_id).filter(|n| seen.insert(*n)).collect();
+                SubGroup { label: s.label.clone(), descriptions: describe(&ids), entry_ids: ids }
+            })
+            .filter(|s| !s.entry_ids.is_empty())
+            .collect();
+        if sub_groups.is_empty() {
+            continue;
+        }
+        let ids: Vec<u32> = sub_groups.iter().flat_map(|s| s.entry_ids.iter().copied()).collect();
+        out.push(IntentGroup { descriptions: describe(&ids), entry_ids: ids, sub_groups, ..g.clone() });
+    }
+    let mut missing: Vec<u32> = real.iter().copied().filter(|id| !seen.contains(id)).collect();
+    missing.sort_unstable();
+    if !missing.is_empty() {
+        out.push(IntentGroup {
+            label: "Other changes".into(),
+            descriptions: describe(&missing),
+            sub_groups: vec![SubGroup { label: "Not grouped by the model".into(), descriptions: describe(&missing), entry_ids: missing.clone() }],
+            entry_ids: missing,
+            risk: None,
+            review_note: None,
+            mechanical: false,
+            origin: None,
+            requirement: None,
+        });
+    }
+    out.extend(mechanical_group(&entries));
+    Some(out)
+}
+
 /// Entry ids the LLM must group (mechanical entries are grouped deterministically).
 pub fn llm_entry_ids(input: &IntelInput<'_>) -> Vec<u32> {
     all_entries(input).into_iter().filter(|e| !e.mechanical).map(|e| e.id).collect()
@@ -737,6 +799,41 @@ mod tests {
         let out = parse_and_validate(&resp, &input).unwrap();
         assert_eq!(out.groups.len(), 1, "nothing falls into Other changes");
         assert_eq!(out.groups[0].entry_ids.len(), 3);
+    }
+
+    #[test]
+    fn saved_groups_follow_renumbered_changes() {
+        let r = perspica_core::analyze(
+            "function a(): number { return 1; }\nfunction b(): number { return 2; }\nfunction c(): number { return 3; }",
+            "function a(): number { return 10; }\nfunction b(): number { return 20; }\nfunction c(): number { return 30; }",
+            perspica_core::Language::TypeScript,
+        ).unwrap();
+        let ids: Vec<u32> = r.manifest.logic_changes.iter().map(|l| l.id).collect();
+        let results = vec![r];
+        let cf = CrossFileManifest::default();
+        let sources = [("a.ts".to_string(), String::new(), String::new())];
+        let input = IntelInput { sources: &sources, ..input_with(&results, &cf) };
+        let resp = format!(r#"{{"groups":[{{"label":"G","entry_ids":[{},{}]}}],"summary":"s","concerns":[]}}"#, ids[0], ids[1]);
+        let out = parse_and_validate(&resp, &input).unwrap();
+
+        // An older perspica numbered the same changes from 100.
+        let sigs = entry_signatures(&input);
+        let old_sigs: BTreeMap<u32, String> = sigs.iter().map(|(id, s)| (id + 100, s.clone())).collect();
+        let mut old_groups = out.groups.clone();
+        for g in &mut old_groups {
+            g.entry_ids.iter_mut().for_each(|id| *id += 100);
+            for s in &mut g.sub_groups {
+                s.entry_ids.iter_mut().for_each(|id| *id += 100);
+            }
+        }
+        let back = remap_groups(&old_groups, &old_sigs, &input).unwrap();
+        assert_eq!(back[0].label, "G");
+        assert_eq!(back[0].entry_ids, vec![ids[0], ids[1]]);
+        assert_eq!(back[1].entry_ids, vec![ids[2]], "the change the model left out stays in Other changes");
+
+        // A diff this perspica sees differently doesn't take the old analysis.
+        let stale: BTreeMap<u32, String> = old_sigs.keys().map(|id| (*id, "gone".to_string())).collect();
+        assert!(remap_groups(&old_groups, &stale, &input).is_none());
     }
 
     #[test]
