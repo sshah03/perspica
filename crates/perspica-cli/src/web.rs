@@ -171,6 +171,9 @@ async fn api_handler(State(state): State<Arc<AppState>>) -> Json<serde_json::Val
     let mut v = serde_json::to_value(&*result).unwrap_or_default();
     drop(result);
     v["capabilities"] = capabilities(&state).await;
+    // Answers given elsewhere, like in `perspica learn`, so the viewer can show them.
+    let key = state.key.clone();
+    v["quiz_answers"] = serde_json::to_value(tokio::task::spawn_blocking(move || crate::saved::load_quiz(&key)).await.unwrap_or_default()).unwrap_or_default();
     Json(v)
 }
 
@@ -197,6 +200,7 @@ async fn capabilities(state: &AppState) -> serde_json::Value {
     serde_json::json!({
         "llm": provider.as_ref().map(|p| p.name()),
         "model": provider.as_ref().map(|p| p.model()),
+        "learn_model": provider.as_ref().map(|p| llm::learn_model(&**p, state.detect.model.as_deref())),
         "models": provider.as_ref().map(|p| p.model_options()).unwrap_or_default(),
         "thorough": provider.is_some(),
         "llm_setup": setup,
@@ -312,6 +316,9 @@ struct LearnRequest {
     /// The concept whose lesson to write. Without it, find the concepts.
     #[serde(default)]
     concept: Option<String>,
+    /// Write the lesson as text and links, with no interactive figure. Faster.
+    #[serde(default)]
+    text_only: bool,
 }
 
 /// Marks a Learn job as running until it's dropped.
@@ -416,39 +423,6 @@ async fn learn_layout_handler(State(state): State<Arc<AppState>>, Json(req): Jso
 /// What each running Learn job is doing, so the viewer can say when a lesson is being checked.
 async fn learn_status_handler(State(state): State<Arc<AppState>>) -> Json<HashMap<String, &'static str>> {
     Json(state.learn_busy.lock().unwrap_or_else(|e| e.into_inner()).clone())
-}
-
-/// A second pass that checks a lesson against the code and fixes what's wrong. The lesson prompt
-/// leaves the detailed checking to this pass. The draft is kept when the check finds nothing,
-/// fails, or returns something that doesn't parse.
-async fn check_lesson(provider: &dyn llm::LlmProvider, prompt: &str, draft_text: &str, draft: learn::Lesson, visual: &str) -> learn::Lesson {
-    match provider.complete(&learn::verify_prompt(prompt, draft_text)).await {
-        Ok(r) if r.trim() == learn::NO_CHANGES => {
-            eprintln!("perspica: checked the lesson, no changes");
-            draft
-        }
-        Ok(r) => {
-            let (patched, used, skipped) = learn::apply_fixes(draft_text, &r, |t| learn::parse_lesson(t, provider.model(), visual).is_ok());
-            if used == 0 {
-                eprintln!("perspica: checked the lesson; kept the draft ({skipped} fixes didn't apply)");
-                return draft;
-            }
-            match learn::parse_lesson(&patched, provider.model(), visual) {
-                Ok(fixed) => {
-                    eprintln!("perspica: checked the lesson: {used} fixes applied, {skipped} skipped");
-                    fixed
-                }
-                Err(e) => {
-                    eprintln!("perspica: kept the draft lesson, the fixed one didn't parse: {e}");
-                    draft
-                }
-            }
-        }
-        Err(e) => {
-            eprintln!("perspica: kept the draft lesson, the check failed: {e}");
-            draft
-        }
-    }
 }
 
 #[derive(Deserialize)]
@@ -580,7 +554,8 @@ async fn learn_run(state: Arc<AppState>, req: LearnRequest) -> (StatusCode, Json
                     return fail(StatusCode::NOT_FOUND, "That concept isn't in the current list. Reload the page.");
                 };
                 let others: Vec<&str> = learn.concepts.iter().filter(|c| &c.id != id).map(|c| c.title.as_str()).collect();
-                (Some(learn::lesson_prompt(&input, concept, &others, repo_url.as_deref())), paths, Some(concept.title.clone()), concept.visual.clone(), changed, repo_url)
+                let concept = if req.text_only { learn::Concept { visual: "none".into(), ..concept.clone() } } else { concept.clone() };
+                (Some(learn::lesson_prompt(&input, &concept, &others, repo_url.as_deref())), paths, Some(concept.title.clone()), concept.visual.clone(), changed, repo_url)
             }
         }
     };
@@ -597,7 +572,7 @@ async fn learn_run(state: Arc<AppState>, req: LearnRequest) -> (StatusCode, Json
         (Some(_), Some(r)) => match learn::parse_lesson(r, provider.model(), &visual) {
             Ok(draft) => {
                 _job.set("checking");
-                let mut l = check_lesson(provider, prompt.as_deref().unwrap_or_default(), r, draft, &visual).await;
+                let mut l = learn::check(provider, prompt.as_deref().unwrap_or_default(), r, draft, &visual).await;
                 learn::check_sources(&mut l, repo_url.as_deref()).await;
                 Some(l)
             }

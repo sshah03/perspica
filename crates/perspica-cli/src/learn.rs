@@ -499,6 +499,39 @@ pub fn apply_fixes(draft: &str, reply: &str, valid: impl Fn(&str) -> bool) -> (S
 }
 
 /// Said instead of calling the model when the change is only mechanical.
+/// A second pass that checks a lesson against the code and fixes what's wrong. The lesson prompt
+/// leaves the detailed checking to this pass. The draft is kept when the check finds nothing,
+/// fails, or returns something that doesn't parse.
+pub async fn check(provider: &dyn crate::llm::LlmProvider, prompt: &str, draft_text: &str, draft: Lesson, visual: &str) -> Lesson {
+    match provider.complete(&verify_prompt(prompt, draft_text)).await {
+        Ok(r) if r.trim() == NO_CHANGES => {
+            eprintln!("perspica: checked the lesson, no changes");
+            draft
+        }
+        Ok(r) => {
+            let (patched, used, skipped) = apply_fixes(draft_text, &r, |t| parse_lesson(t, provider.model(), visual).is_ok());
+            if used == 0 {
+                eprintln!("perspica: checked the lesson; kept the draft ({skipped} fixes didn't apply)");
+                return draft;
+            }
+            match parse_lesson(&patched, provider.model(), visual) {
+                Ok(fixed) => {
+                    eprintln!("perspica: checked the lesson: {used} fixes applied, {skipped} skipped");
+                    fixed
+                }
+                Err(e) => {
+                    eprintln!("perspica: kept the draft lesson, the fixed one didn't parse: {e}");
+                    draft
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("perspica: kept the draft lesson, the check failed: {e}");
+            draft
+        }
+    }
+}
+
 pub const NOTHING_MECHANICAL: &str = "This change only touches formatting, comments, docs, renames or unchanged moves, so there's nothing new to learn from it.";
 
 /// Lines that really changed: not mechanical, not in generated files.

@@ -9,6 +9,7 @@ mod sessions;
 mod saved;
 mod decisions;
 mod learn;
+mod learn_cli;
 mod github;
 
 use clap::Parser;
@@ -23,7 +24,7 @@ use std::path::PathBuf;
     name = "perspica",
     about = "Review code changes by what they do",
     version,
-    after_help = "Examples:\n  perspica                      review the current branch (run inside a repo)\n  perspica old.ts new.ts\n  perspica --staged --web\n  perspica --git main...feature -s\n  perspica --pr 123 --web\n  perspica --pr 123 --post        post the review on your pull request\n  perspica github init           add the perspica check to a repository"
+    after_help = "Examples:\n  perspica                      review the current branch (run inside a repo)\n  perspica old.ts new.ts\n  perspica --staged --web\n  perspica --git main...feature -s\n  perspica --pr 123 --web\n  perspica learn                the concepts behind your change, with a quiz\n  perspica --pr 123 --post      post the review on your pull request\n  perspica github init          add the perspica check to a repository"
 )]
 struct Cli {
     /// Old file path
@@ -72,6 +73,10 @@ struct Cli {
     #[arg(long)]
     full_diff: bool,
 
+    /// Set by `perspica learn`.
+    #[arg(long, hide = true)]
+    learn: bool,
+
     // -- Git integration --
     /// Diff staged changes
     #[arg(long)]
@@ -118,7 +123,7 @@ struct Cli {
     #[arg(long)]
     no_sessions: bool,
 
-    /// Run the LLM analysis again even if a saved one matches this diff
+    /// Run the LLM analysis again even if a saved one matches this diff. With `learn`, look for the concepts again
     #[arg(long)]
     fresh: bool,
 
@@ -283,7 +288,14 @@ fn main() {
         github::cli(&args[2..]);
         return;
     }
-    let cli = Cli::parse();
+    // `perspica learn [options]` takes the same options as a review.
+    let cli = if args.get(1).map(String::as_str) == Some("learn") {
+        let mut a = args.clone();
+        a[1] = "--learn".into();
+        Cli::parse_from(a)
+    } else {
+        Cli::parse()
+    };
     let format = if cli.json { "json" } else if cli.web { "web" } else { cli.format.as_str() };
 
     // Gather inputs
@@ -414,7 +426,7 @@ fn main() {
     let rt = tokio::runtime::Runtime::new().unwrap_or_else(|e| fail(e));
     let wants_llm = cli.summarize || cli.deep;
     let detect = llm::Detect { api_key: cli.api_key.clone(), provider: cli.provider.clone(), model: cli.model.clone() };
-    let provider = if wants_llm || format == "web" {
+    let provider = if wants_llm || format == "web" || cli.learn {
         rt.block_on(detect.run())
     } else {
         None
@@ -455,6 +467,15 @@ fn main() {
         if let (Some(_), Some(p)) = (&multi.intent_groups, &provider) {
             saved::save(&key, &saved::SavedAnalysis::of(&multi, p.name(), p.model(), cli.deep));
         }
+    }
+
+    if cli.learn {
+        let Some(p) = provider else {
+            fail(format!("Learn needs a model.\n{}", rt.block_on(llm::setup()).hint()));
+        };
+        let opts = learn_cli::Options { full: cli.full_context, fresh: cli.fresh, color: !cli.no_color };
+        learn_cli::run(&mut multi, p, cli.model.as_deref(), &key, opts, &rt);
+        return;
     }
 
     // A pull request's own review, or the current branch's, can be posted on it.

@@ -114,6 +114,7 @@ async function init() {
     S.checked = store.get('checked:' + key, {});
     S.changedSinceViewed = store.get('changed:' + key, {});
     S.quiz = store.get('quiz:' + key, {});
+    mergeSavedQuiz(S.data.quiz_answers || []);
     derive();
     // Drop "viewed" marks for files whose diff changed since they were marked.
     for (const [path, sig] of Object.entries(S.viewed)) {
@@ -1942,7 +1943,8 @@ function answerQuiz(qi, choice) {
 function resetQuiz() {
     const c = currentConcept();
     if (!c) return;
-    delete S.quiz[quizKey(c)];
+    // Kept as an empty entry, so answers saved elsewhere don't fill it in again on reload.
+    S.quiz[quizKey(c)] = { answers: {} };
     store.set('quiz:' + sourceKey(), S.quiz);
     renderLearn(); renderSidebar(); renderHeader();
     window.scrollTo({ top: 0 });
@@ -2120,7 +2122,7 @@ function startLearn() {
     const l = learnData();
     const saved = store.get('learn', {});
     const models = cap.models || [];
-    const usual = saved.model && (models.some(m => m.id === saved.model) || !models.length) ? saved.model : cap.model;
+    const usual = saved.model && (models.some(m => m.id === saved.model) || !models.length) ? saved.model : (cap.learn_model || cap.model);
     const model = l ? strongerModel(l.model) || usual : usual;
     const reqs = S.data.source?.sessions?.requirements?.length || 0;
     const over = cap.context_budget && cap.context_chars > cap.context_budget;
@@ -2132,6 +2134,7 @@ function startLearn() {
             ${l ? `<p class="muted">The current list is from ${esc(modelLabel(l.model))}. A stronger model may find a better one.</p>` : ''}
             <label class="field-label">Model <span class="muted">via ${esc(cap.llm)}</span></label>${modelFieldHtml('ln-model', model, false)}
             <p class="muted">A stronger model writes better interactive pieces.</p>
+            <label class="check"><input type="checkbox" id="ln-text"${saved.text ? ' checked' : ''}> Text only, with no interactive pieces. Lessons come faster.</label>
             ${over ? `<div class="size-note"><p>This change has <b>${cap.context_chars.toLocaleString()}</b> characters of changed code. By default ${esc(cap.llm)} gets the first ${cap.context_budget.toLocaleString()} (${tokens(cap.context_budget)}).</p>
                 <label class="check"><input type="checkbox" id="ln-full"${saved.full ? ' checked' : ''}> Send all of it (${tokens(cap.context_chars)}), for the lessons too</label></div>` : ''}
             <details class="sent"><summary>What gets sent to ${esc(cap.llm)}</summary><ul>
@@ -2144,7 +2147,7 @@ function startLearn() {
             { label: 'Cancel' },
             { label: l ? 'Look again' : 'Find concepts', primary: true, onClick: () => {
                 const m = document.getElementById('ln-model')?.value.trim() || cap.model;
-                store.set('learn', { model: m, full: !!document.getElementById('ln-full')?.checked });
+                store.set('learn', { model: m, full: !!document.getElementById('ln-full')?.checked, text: !!document.getElementById('ln-text')?.checked });
                 runLearn(null);
             } },
         ],
@@ -2486,7 +2489,7 @@ async function runLearn(concept, model) {
     const job = concept || 'outline';
     if (S.learnBusy[job]) return;
     const saved = store.get('learn', {});
-    model = model || saved.model || S.data.capabilities?.model;
+    model = model || saved.model || S.data.capabilities?.learn_model || S.data.capabilities?.model;
     S.learnBusy[job] = { started: Date.now(), model };
     delete S.learnErrors[job];
     setFaviconBusy(true);
@@ -2501,7 +2504,7 @@ async function runLearn(concept, model) {
     renderHeader();
     if (S.area === 'learn') { renderSidebar(); if (shown()) renderLearn(); }
     try {
-        const resp = await fetch('/api/learn', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model, full: !!saved.full, concept }) });
+        const resp = await fetch('/api/learn', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model, full: !!saved.full, concept, text_only: !!saved.text }) });
         const r = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
         if (!resp.ok || r.error) throw new Error(r.error || `HTTP ${resp.status}`);
         if (concept) {
@@ -2860,6 +2863,21 @@ function toast(msg, kind = '', ms = 4500) {
 function saveQuizAnswers(answers) {
     if (S.static || !answers.length) return;
     fetch('/api/quiz', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answers }) }).catch(() => {});
+}
+
+/** Answers saved by the server, from `perspica learn` or another browser, for concepts this browser hasn't
+ *  started. The latest answer to each question is the one shown. */
+function mergeSavedQuiz(answers) {
+    for (const c of learnData()?.concepts || []) {
+        const k = quizKey(c);
+        if (S.quiz[k]) continue;
+        const entry = { answers: {} };
+        (c.lesson?.quiz || []).forEach((q, i) => {
+            const mine = answers.filter(a => a.concept === k && a.question === q.question);
+            if (mine.length) entry.answers[i] = mine[mine.length - 1].choice;
+        });
+        if (Object.keys(entry.answers).length) S.quiz[k] = entry;
+    }
 }
 
 /** Answers given in this browser before the server kept them. The server keeps the first it sees. */

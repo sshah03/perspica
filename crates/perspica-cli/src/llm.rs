@@ -108,6 +108,21 @@ impl ModelOption {
 
 /// Default Claude model for intent grouping.
 pub const DEFAULT_CLAUDE_MODEL: &str = "claude-opus-5-5";
+/// Default Claude model for Learn. Lessons are long, so Learn uses the faster Sonnet unless you pick
+/// another model.
+pub const LEARN_CLAUDE_MODEL: &str = "claude-sonnet-5-5";
+
+/// The model Learn uses unless the user picks one: `--model` when given, Sonnet when the provider
+/// offers it, or else the provider's own model.
+pub fn learn_model(provider: &dyn LlmProvider, chosen: Option<&str>) -> String {
+    if let Some(m) = chosen.map(str::trim).filter(|m| !m.is_empty()) {
+        return m.to_string();
+    }
+    if provider.model_options().iter().any(|o| o.id == LEARN_CLAUDE_MODEL) {
+        return LEARN_CLAUDE_MODEL.to_string();
+    }
+    provider.model().to_string()
+}
 
 pub fn claude_models() -> Vec<ModelOption> {
     vec![
