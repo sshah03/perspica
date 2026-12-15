@@ -53,6 +53,7 @@ pub async fn serve(result: MultiFileResult, port: u16, provider: Option<Box<dyn 
         .route("/", get(index_handler))
         .route("/style.css", get(style_handler))
         .route("/app.js", get(js_handler))
+        .route("/highlight.js", get(highlight_handler))
         .route("/favicon.svg", get(favicon_handler))
         .route("/api/diff", get(api_handler))
         .route("/api/analyze", post(analyze_handler))
@@ -131,6 +132,7 @@ pub fn export_html(result: &MultiFileResult) -> String {
         .replace("<title>perspica</title>", &format!("<title>{}</title>", html_escape(&title)))
         .replace("href=\"/favicon.svg\"", &format!("href=\"{favicon}\""))
         .replace("<link rel=\"stylesheet\" href=\"/style.css\">", &format!("<style>\n{}\n</style>", include_str!("../web/style.css")))
+        .replace("<script src=\"/highlight.js\"></script>", &format!("<script>\n{}\n</script>", HIGHLIGHT_JS.replace("</script", "<\\/script")))
         .replace("<script src=\"/app.js\"></script>", &format!(
             "<script id=\"perspica-data\" type=\"application/json\">{data}</script>\n<script>\n{}\n</script>",
             include_str!("../web/app.js").replace("</script", "<\\/script")))
@@ -150,6 +152,14 @@ async fn style_handler() -> impl IntoResponse {
 
 async fn favicon_handler() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "max-age=86400")], include_str!("../web/favicon.svg"))
+}
+
+/// highlight.js 11.11.1, its common languages plus Scala, so the viewer and its pages work offline.
+/// BSD-3-Clause, see web/highlight.LICENSE.
+const HIGHLIGHT_JS: &str = include_str!("../web/highlight.min.js");
+
+async fn highlight_handler() -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, "application/javascript; charset=utf-8"), (header::CACHE_CONTROL, "max-age=86400")], HIGHLIGHT_JS)
 }
 
 async fn js_handler() -> impl IntoResponse {

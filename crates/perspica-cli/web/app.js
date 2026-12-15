@@ -148,10 +148,6 @@ async function init() {
     if (!S.static) loadPr();
     if (hash.get('area') === 'learn') { S.concept = hash.get('concept'); setArea('learn'); }
     if (hash.get('area') === 'decisions') { S.topic = hash.get('topic'); setArea('decisions'); }
-    // Highlight.js loads deferred; re-render visible code once it arrives.
-    if (typeof hljs === 'undefined') {
-        window.addEventListener('load', () => { if (typeof hljs !== 'undefined') { hlCache.clear(); renderMain(true); } }, { once: true });
-    }
 }
 
 /** `at=path:line`: go to the change there. */
