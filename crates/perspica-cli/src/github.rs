@@ -149,6 +149,9 @@ pub struct Stamp {
     pub learn_nothing: bool,
     /// Places the change may have broken: references to removed names, calls not updated.
     pub annotations: Vec<Annotation>,
+    /// Sentences left out because they quoted or mentioned the author's agent sessions. Not in the comment.
+    #[serde(skip)]
+    pub left_out: usize,
 }
 
 /// Lines of one file in the diff.
@@ -325,7 +328,7 @@ pub fn stamp(multi: &MultiFileResult, settings: &PostSettings, score: Score, sha
         }
     }
     annotations.dedup();
-    Stamp {
+    let mut s = Stamp {
         v: 1,
         sha: sha.to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
@@ -351,7 +354,13 @@ pub fn stamp(multi: &MultiFileResult, settings: &PostSettings, score: Score, sha
         learn_nothing: multi.learn.as_ref().is_some_and(|l| l.nothing.is_some() && l.concepts.is_empty()),
         quiz,
         annotations,
-    }
+        left_out: 0,
+    };
+    // The model read the author's own prompts, and nothing it wrote may quote or mention them here.
+    let private = crate::private::Private::of(multi);
+    private.stamp(&mut s);
+    s.left_out = private.dropped();
+    s
 }
 
 fn capitalized(s: &str) -> String {
@@ -799,8 +808,11 @@ pub fn render_html(repo: &str, markdown: &str) -> Option<String> {
 }
 
 /// What's worth saying before the author posts.
-pub fn notes(pr: &PrState, settings: &PostSettings, multi: &MultiFileResult, score: Score) -> Vec<String> {
+pub fn notes(pr: &PrState, settings: &PostSettings, multi: &MultiFileResult, score: Score, s: &Stamp) -> Vec<String> {
     let mut notes = vec![];
+    if s.left_out > 0 {
+        notes.push(format!("Left out {} that quoted or mentioned your agent sessions.", plural(s.left_out, "sentence", "sentences")));
+    }
     if multi.intent_groups.as_ref().is_none_or(|g| g.iter().all(|g| g.mechanical)) {
         notes.push("There's no Analyze result for this diff, so the comment has only the basic summary. Analyze first to add what each change is for, and concerns.".into());
     }
@@ -857,7 +869,7 @@ pub fn post_cli(multi: &MultiFileResult, share: &Share, settings: PostSettings, 
     let used = effective(&settings, &pr);
     let s = stamp(multi, &used, score, &pr.head, &format!("{}/files", pr.url));
     println!("{}\n", preview(&s, pr.action));
-    for n in notes(&pr, &settings, multi, score) {
+    for n in notes(&pr, &settings, multi, score, &s) {
         eprintln!("Note: {n}");
     }
     eprintln!("{} Change what's in it with --concerns, --lessons, --quiz-score, --ask-quiz or --require-quiz (=false to leave one out). perspica remembers your choice.", describe(&s));
@@ -1519,6 +1531,7 @@ mod tests {
             author_latest: None,
             learn_nothing: false,
             annotations: vec![Annotation { path: "src/c.rs".into(), line: 3, title: "`foo` was removed".into(), message: "still called here".into(), in_diff: false }],
+            left_out: 0,
         }
     }
 
@@ -1573,12 +1586,14 @@ mod tests {
             "version": "0", "files": [], "results": [], "cross_file": serde_json::to_value(perspica_core::cross_file::CrossFileManifest::default()).unwrap(),
             "source": { "label": "PR #1", "sessions": { "sessions": [], "requirements": [{ "id": "R1", "session": "s", "timestamp": "t", "text": prompt }] } },
             "intent_groups": [{ "label": "Decisions tab", "entry_ids": [1], "risk": "medium", "origin": "requested", "requirement": { "id": "R1", "quote": prompt } }],
-            "summary": "A summary.", "concerns": [],
+            "summary": "A summary. Tabs now only have the one that's clicked showing.", "concerns": ["R1 has no test.", "`open` is never closed."],
             "decisions": { "provider": "p", "model": "m", "saved_at": 0, "seconds": 0, "events": 1, "topics": [{ "id": "t1", "title": prompt, "summary": prompt, "decisions": [], "timeline": [], "open": [] }] },
         })).unwrap();
-        let c = comment(&stamp(&multi, &PostSettings::default(), Score::default(), "abc", ""), true);
-        assert!(c.contains("Decisions tab"));
+        let s = stamp(&multi, &PostSettings { concerns: true, ..Default::default() }, Score::default(), "abc", "");
+        let c = comment(&s, true);
+        assert!(c.contains("Decisions tab") && c.contains("A summary.") && c.contains("is never closed"));
         assert!(!c.contains("clicked showing") && !c.contains("requested") && !c.contains("R1"), "{c}");
+        assert_eq!(s.left_out, 2, "the quoting sentence and the concern naming R1");
     }
 
     #[test]

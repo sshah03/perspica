@@ -230,7 +230,7 @@ Off by default. Run `perspica github init --require-author-quiz`, or set `requir
 
 - Everything initially runs locally. Nothing is sent anywhere unless you ask for it: `-s` / **Analyze…**, **Find concepts…** in Learn (after that, opening a concept writes its lesson), or **Find decisions…**.
 - Agent sessions (`~/.claude/projects`, `~/.codex/sessions`) are read only for **your own** changes (uncommitted work, or commits authored with your git identity), never for someone else's PR. perspica says when it uses them; `--no-sessions` turns this off.
-- `--post` and **Post to PR…** send only the analysis, lessons and quiz to GitHub, after a preview. Your sessions stay on your machine.
+- `--post` and **Post to PR…** send only the analysis, lessons and quiz to GitHub, after a preview. Your sessions stay on your machine. The model reads your prompts while it writes the analysis and lessons, so before anything is posted or exported, perspica leaves out any sentence it wrote that quotes them or talks about what you asked for, and says how many it left out.
 - The web viewer listens on `127.0.0.1` and only answers its own page: other hosts (DNS rebinding) and other sites' requests are refused.
 - The viewer and its `--format html` pages load nothing from the internet. Syntax highlighting ([highlight.js](https://highlightjs.org), BSD-3-Clause) is built in.
 - Learn's interactive pieces are written by the model, so they run in a sandboxed frame that can't reach the network or the rest of the page.
@@ -300,7 +300,7 @@ Viewer shortcuts: `j`/`k` next/previous change · `n`/`p` next/previous file or 
 
 ```
 crates/perspica-core/src   parser · diff · classify · cross_file · annotate · roles · flow · languages/
-crates/perspica-cli/src    main · git · sessions · intel · llm · deep · web · render_tty · learn · decisions · github
+crates/perspica-cli/src    main · git · sessions · intel · llm · deep · web · render_tty · learn · decisions · github · private
 crates/perspica-cli/web    the viewer (no build step)
 crates/perspica-cli/prompts  Learn's prompts, shared with teach-me (scripts/teach-me-sync.py writes its briefs from them)
 tests/fixtures             change-type fixtures, and real PRs from other projects (tests/fixtures/real)

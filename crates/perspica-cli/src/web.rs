@@ -687,7 +687,7 @@ async fn build_comment(state: &AppState, settings: &github::PostSettings) -> Res
     let used = github::effective(settings, &pr);
     let result = state.result.read().await;
     let stamp = github::stamp(&result, &used, score, &pr.head, &format!("{}/files", pr.url));
-    let notes = github::notes(&pr, settings, &result, score);
+    let notes = github::notes(&pr, settings, &result, score, &stamp);
     Ok((pr, stamp, notes))
 }
 
