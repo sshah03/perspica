@@ -188,96 +188,9 @@ struct RawQuestion {
     explanation: Option<String>,
 }
 
-const OUTLINE_SPEC: &str = r#"OUTPUT: Respond with ONLY this JSON, no markdown fences, no explanation:
-{
-  "nothing": "One sentence, max 30 words, on why there's nothing worth learning here, or null when there are concepts.",
-  "concepts": [
-    {
-      "title": "The concept, 2-6 words",
-      "kind": "architecture | design pattern | algorithm | data structure | concurrency | protocol | security | math | library | language",
-      "why_here": "How this change uses it and why it matters for judging the change. Max 30 words. Name code in backticks.",
-      "chosen_over": ["A plausible alternative and why this change likely didn't use it. Max 18 words each."],
-      "files": ["changed file paths where it shows up"],
-      "visual": "none | animation | diagram | simulation | comparison | formula"
-    }
-  ]
-}
+const OUTLINE_SPEC: &str = include_str!("../prompts/learn/outline.md").trim_ascii_end();
 
-RULES:
-- At most MAX_CONCEPTS, most important first. An empty list is the right answer for many changes, and fewer
-  is better than more. Never pad the list to look thorough.
-- Include a concept only if all three hold: this change actually uses or introduces it; a capable engineer
-  might not know it well; and a reviewer who doesn't understand it could approve a wrong change. Not renames,
-  formatting, ordinary refactors, basic language features, small helper techniques or general advice.
-- Architecture and design decisions come first: a new layer or module boundary, a cache, queue or index, data
-  or control flow that moved, sync to async, a new extension point, state moved from globals into explicit
-  context, a dependency replaced by in-house code, a component's default implementation switched or an old
-  one deprecated. When the change makes such a decision, it is concept 1. Name the decision itself ("Context passed explicitly
-  instead of read from a global"), not just the technique.
-- An algorithm, library behavior or language detail belongs on the list only when misreading it could hide a
-  bug in this change.
-- chosen_over: 0-3 items, only alternatives the code or context supports. Leave it empty rather than guess.
-- visual: how the lesson should show it. "none" unless a picture shows what words can't: a process over time
-  (animation), several parts and how they connect, or an architecture before and after (diagram), how a
-  number changes behavior (simulation), two behaviors on the same input (comparison), or math (formula).
-  Library and language details are usually "none": text and a link to the docs teach them better. Across
-  a list, several "none" is normal.
-- Refer to code by symbol and file name, never by change id (readers never see ids).
-- Reply with the JSON only. Don't use tools or write files."#;
-
-const LESSON_SPEC: &str = r#"OUTPUT: This JSON object (and, only if the VISUAL section below asks for one, an HTML piece after
-it). No markdown fences anywhere.
-{
-  "tldr": "One sentence, max 18 words: what the concept is and why it matters in this change.",
-  "intuition": "30-60 words for someone meeting the concept for the first time (rules below).",
-  "explanation": "About 100 words, never over 130: how it works, when it's the right choice, what it costs, how it fails.",
-  "in_this_change": "30-70 words: where this change uses it and what a reviewer should check.",
-  "sources": [ { "title": "Page title", "url": "https://…" } ],
-  "interactive": null,
-  "takeaways": ["The 1-3 things a reader must understand, max 12 words each. Most concepts have one or two."],
-  "quiz": [
-    { "question": "…", "choices": ["…", "…", "…"], "answer": 0, "explanation": "…" }
-  ]
-}
-
-WHO IT'S FOR: developers of every level reading the same page. A newcomer should get the idea from tldr,
-intuition and any visual. An expert should find explanation and in_this_change worth reading, not a rehash
-of basics. Don't repeat a point from one section in another.
-
-WRITING RULES (every text field, including the quiz):
-- Write like a senior engineer explaining at a whiteboard: short sentences, concrete, every sentence earns
-  its place. The word counts are ceilings, not targets: say it in fewer words when you can.
-- explanation is for a developer who just read the intuition. Cover what they need to judge the change; leave
-  out trivia, edge cases nobody here hits, and history.
-- Define a term the first time you use it, in a few words. No filler ("It's important to note", "In
-  summary", "Let's dive in"), no hype, no hedging stacks.
-- intuition: plain words, one concrete example, or an analogy only if it's accurate. No code jargon left
-  undefined.
-- explanation: paragraphs separated by a blank line; "- " starts a list item. `code` in backticks, **bold**
-  at most twice. No headings.
-- in_this_change: name code in backticks; say what would go wrong if the concept were misused here.
-- For an architecture or design decision, describe the system before and after: the parts, how data or
-  control flows between them, what moved where, and the tradeoff that buys (what gets easier, what gets
-  harder or slower, what can now fail).
-- sources: 0-3 links to official documentation, specs, RFCs or well-known references (MDN, the language's
-  own docs, docs.rs, Wikipedia, an RFC) that cover the concept. For a project-specific idea, a page in the
-  repository under review (REPO_URL) works too. Only pages you are sure exist, with no query
-  string. Leave the list empty rather than guess; links that don't load are dropped.
-- Only state what the code shown supports. If something isn't shown, don't guess about it. Don't give reasons
-  for a design that the code or the description doesn't give. Refer to code by
-  symbol and file name, never by change id.
-
-QUIZ: questions are about paths the code can really reach, and every answer agrees with the code and with the
-visual (if the visual can run the quiz's input, it gives the quiz's answer). One multiple-choice question per takeaway, so most quizzes have 1 or 2 questions and none more than 3.
-When the core idea and how this change uses it are really the same point, that's one takeaway and one question.
-3-4 choices each; "answer" is the 0-based index of the one
-correct choice. Start with the core idea (a newcomer who read the intuition can answer it); prefer questions
-about this change's own code ("what happens in `foo` if…") and its costs or failure modes. Wrong choices are
-plausible mistakes. Choices are shown in shuffled order, so in explanations refer to a choice by
-what it says, never by its letter or position. explanation: max 30 words, says why the answer is right and
-why the most tempting wrong choice is wrong, without restating the question.
-
-Reply with text only. Don't use tools or write files."#;
+const LESSON_SPEC: &str = include_str!("../prompts/learn/lesson.md").trim_ascii_end();
 
 const NO_VISUAL: &str = "VISUAL: none for this concept. Leave \"interactive\" as null and write no HTML. \
     The text and the sources carry it.";
@@ -298,80 +211,7 @@ fn visual_guidance(kind: &str) -> &'static str {
     }
 }
 
-const VISUAL_RULES: &str = r#"Replace "interactive": null with { "kind": "KIND", "title": "Max 8 words", "caption": "What to look at or do, max 20 words" }.
-Then, after the JSON, write the piece between these two marker lines:
-===INTERACTIVE===
-<!doctype html>
-<html>…a complete document…</html>
-===END===
-
-THE FIGURE. It sits beside this lesson in a code review, read by a developer who knows code but maybe not this
-concept. Aim for what the best explorable explanations do (Sam Rose's samwho.dev, Bartosz Ciechanowski, Red Blob
-Games, Lin Clark's code cartoons): within a few seconds the reader sees the mechanism happen, and playing with it
-makes the idea stick. It should be better than any textbook figure of this idea, and something a developer would
-want to share.
-
-WHAT GREAT LOOKS LIKE
-- The drawing carries the idea and words support it. The lesson already holds the reasoning, caveats and code, so
-  the figure needs only small labels on the things themselves and at most a line saying what's happening. Every
-  mark earns its place, because clutter costs the reader attention they're spending on the review.
-- Its form comes from this change. Draw the real thing in its own shape: the queue filling, the tree an error
-  climbs, the bytes in their order, messages crossing between two parties, a curve bending at a limit. Pick an
-  instance small enough to take in whole (cells you could count, the actual string, a handful of nodes), with values
-  that make the point visible. When the code's real numbers are too big to draw (a threshold of 100, a 64 KB buffer),
-  scale them down and say so in the caption. A layout that would fit any PR is a sign to look again.
-- The reader can read it without being told: requests as balls that travel, a queue as a column that fills, a
-  pointer as an arrow that moves, a failed attempt that fades. State shows through form (fill, outline, position,
-  fading) more than through text or badges.
-- A quiet scene, with color for the story. Structure in --fg-muted and --border; --accent for the thing acting;
-  --bad for the failure and --good for the right outcome, meaning the same thing throughout. Thin lines, simple
-  shapes, and the figure floats on the page rather than sitting in cards.
-- The first view already says something. Picture a screenshot taken the moment it loads, before anything moves or
-  is clicked: it shows the answer, the failure next to the right result, or the key moment. When something moves,
-  the motion replays how it got there.
-- Interaction where the reader learns by changing something: drag the thing itself, scrub through time, pick the
-  input that matters. Motion shows cause before effect, one thing at a time, with easing. A still figure is a fine
-  answer when nothing needs to move. To compare two behaviors, two small versions from the same start, side by
-  side, usually read faster than a toggle.
-
-DEFAULTS TO NOTICE. Generated figures drift toward these. Each is right sometimes, so use one when this concept
-really calls for it, never out of habit: bordered cards and panels; pills and badges carrying the state; rows of
-text or key: value tables; stat tiles; code blocks or code expressions as labels inside the figure; legends; a row
-of Play, Step and Back buttons; a before/after toggle where two small side-by-side views would do; sentences of
-prose inside the figure.
-
-HOW TO WORK
-1. Before writing HTML, decide for yourself (not in the output): the one thing the reader should see, the picture
-   that shows it, what they can do with it, and what you're leaving out. If you'd draw the same thing for an
-   unrelated PR, look again.
-2. Build it.
-3. Read it back as someone seeing it cold, at 760px and on a phone, in light and dark. Can they tell what they're
-   looking at and what it shows within a few seconds? If not, change the picture rather than adding words. Spend
-   your boldness on one element and keep the rest quiet. Then remove one thing.
-
-TRUTH. Everything drawn matches what this change's code really does: real names, values worked out by tracing the
-code on a concrete input, and the old behavior as it really was. A reviewer checks the figure against the code
-afterwards, so a few exact claims beat many approximate ones.
-
-CRAFT. Readable in both themes; nothing overlapping or cut off anywhere from 300 to 900px wide; text 12px or larger;
-nothing important only on hover, since phones can't hover; with prefers-reduced-motion, change things instantly.
-
-TOOLS already in the frame: native <button>, <select> and <input type="range"> are styled; a selected toggle has
-aria-pressed="true", and a group of toggles goes in <div class="k-seg">. Kit.steps(total, show, { interval, start })
-calls show(i) to draw step i, opens on step start (0 by default, so pass the key step to open there), and wires
-buttons marked data-kit="play" and data-kit="step" and a data-kit="count" label, which it keeps in step with what's
-drawn; it returns { go(i), play(), stop() }. Calling it again, say for another scenario, replaces the
-previous player. Colors and fonts come only from these variables, so it matches the viewer's
-theme: --bg, --bg-alt, --fg, --fg-muted, --border, --accent, --good, --bad, --warn, --font, --mono. Leave the page
-background transparent. No emoji.
-
-HTML RULES:
-- One complete, self-contained HTML document with inline <style> and <script>, under 20,000 characters,
-  plain modern JavaScript, no frameworks. It runs in a sandboxed frame with no network: no external scripts,
-  stylesheets, fonts or images, no requests, no alert(). Draw with SVG, canvas and HTML; write formulas in MathML.
-- Wrap the script in an IIFE, so its names can't collide with the page's own (closed, name, status, top).
-- Before you finish, read the script through once: every function and variable it uses is defined, and the
-  first view draws completely when the page loads, with no click."#;
+const VISUAL_RULES: &str = include_str!("../prompts/learn/figure.md").trim_ascii_end();
 
 fn visual_section(kind: &str) -> String {
     if !KINDS.contains(&kind) {
@@ -383,55 +223,7 @@ fn visual_section(kind: &str) -> String {
 /// What the checking pass returns when the draft needs no changes.
 pub const NO_CHANGES: &str = "===NO CHANGES===";
 
-const VERIFY_SPEC: &str = r#"CHECK THE DRAFT. Another engineer wrote the draft above for this concept. Before it reaches reviewers, check it
-against the code, as a careful reviewer would, and fix what's wrong. Work through each point:
-1. Every claim in the title, tldr, intuition, explanation, in_this_change, quiz and the visual (in every state its
-   controls can reach) is true for this code and for the real runtime. Anything that only holds in a model says so briefly in the lesson text.
-2. Trace each number, output and string by hand on its input, the way this code computes it. Numbers, defaults and
-   labels come from this code (its own constants, conversions and default settings), not from a reference table, a
-   spec or memory. Fix any that don't match. A count or badge covers every
-   item drawn, unchanged ones included, and has the same scope as its sentence.
-3. "Before" is the real old behavior. If something is called hypothetical, check the removed code (and any removed
-   dependency) first: when the old code really did it, show it as the real before.
-4. For each absolute (every, only, always, never, can't, forever, "if X then Y"), look for a counterexample in the code,
-   the tests and the rest of the diff, including the visual's own cases. A claimed cost or failure (spins forever,
-   leaks, can't be caught) holds only if every exit path and every other check in the code allows it. A claim copied from a code comment is checked
-   too: a changelog entry or a test can contradict it. Qualify it or remove it. The tldr and title agree with every
-   case the visual shows.
-5. Everything the diff adds is accounted for: no "breaks", "requires" or "can't catch" when the diff has code that
-   handles it.
-   A claim that rests on code not shown here (a default set in another file, a library's exact output, a value only
-   running the code would give) goes only as far as the code shown supports: say what it depends on, or use the
-   test's own values and say they're the test's.
-6. The lesson and visual together show what sets the problem up, the condition that decides the outcome, and the
-   outcome a user would see for the input shown. A case that was right before and is an error now is a
-   regression, not colored as a fix.
-7. Highlighted code is the line that causes the behavior. A part's detail quotes that part's own code. Each state
-   change is pinned to the function that makes it.
-8. Quiz answers agree with the code and with the visual, ask about paths the code can reach, and every question's
-   premise is true.
-9. A fact you correct in one place is corrected everywhere it appears: tldr, intuition, explanation, quiz, visual.
-10. The script defines everything it uses and runs inside an IIFE, and the first view draws with no click.
-11. The visual reads clearly at a glance: verdicts and colors match the outcomes they label, emphasis lands on what
-   matters, captions and labels agree with what's drawn, and no text overlaps other text or lines. Text that only repeats what's already drawn or said can go.
-
-OUTPUT: if nothing needs fixing, reply with exactly NO_CHANGES and nothing else. Otherwise reply with only a list of
-fixes, each one in this form, and nothing else:
-===FIND===
-text copied exactly from the DRAFT, long enough to appear only once
-===REPLACE===
-the corrected text
-===END===
-- FIND is copied character for character from the draft as shown, including the JSON escaping inside the JSON part
-  (\" and \n), so keep it short: a sentence, a label, a line, a number with a few words around it.
-- In the JSON part, REPLACE keeps the JSON valid. To change a quiz answer, fix the question, choices, "answer" and
-  explanation together, with one FIND that covers all of them.
-- In the HTML, change only what's wrong. Keep the elements, classes and layout, and keep a replacement about as long
-  as what it replaces, so it fits where the old text was. Fix the wrong labels, values or states; don't redraw.
-- Fix only what's wrong or confusing, and keep the draft about as long as it is. Correct a claim in place, or cut it,
-  rather than explaining around it. Don't restyle or reword correct text, and never remove a true claim unless it
-  only repeats one. When the draft leaves out something a reviewer needs (points 5 and 6), add it to the lesson text
-  in a sentence, not to the figure."#;
+const VERIFY_SPEC: &str = include_str!("../prompts/learn/check.md").trim_ascii_end();
 
 /// The prompt for the checking pass: the lesson's own prompt (so it sees the same code and rules), then the draft.
 pub fn verify_prompt(lesson_prompt: &str, draft: &str) -> String {
