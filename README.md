@@ -10,14 +10,16 @@
   <img alt="Status: beta" src="https://img.shields.io/badge/status-beta-orange.svg">
 </p>
 
-<p align="center"><b>Review code changes by intent, learn the concepts behind them, and optionally gate PR merges until the change is provably understood.</b></p>
+<p align="center"><b>Review code changes by what they do, locally and without an LLM. Add one if you like, to group the changes by intent and learn the concepts behind them.</b></p>
 
 > [!NOTE]
 > perspica is in beta. Expect rough edges, and behavior that may change between 0.x releases. If something looks wrong, please [open an issue](https://github.com/sshah03/perspica/issues).
 
 perspica reads a diff by working out what actually changed (a rename, a new parameter, a moved function, a real logic change), setting aside the mechanical noise (reformatting, comments, rename-only lines, unchanged moves, generated files), and pointing at what a plain diff hides (references to names that no longer exist, calls that weren't updated for a new signature, code left unused).
 
-Some of this can be done without an LLM. Perspica parses both versions with tree-sitter and follows the calls between them, so it's one local binary that answers in a few hundred milliseconds on a typical PR, gives the same answer every time, and needs no API key. An LLM is an optional, but useful, extra. What the LLM provides is grouping the changes by intent, rating the risk of each group, writing a summary, and generating lessons + quizzes on the more significant changes in the PR (if needed).
+All of that is done without an LLM. perspica parses both versions with tree-sitter and follows the calls between them, so it's one local binary that answers in a few hundred milliseconds on a typical PR, gives the same answer every time, needs no API key and sends nothing anywhere. How accurate is it? On 241 merged pull requests from public Go, Rust, Python, TypeScript and JavaScript projects, the compilers' own indexes (rust-analyzer, the Go and TypeScript type checkers, Pyright) confirm 92% of the calls in its reading order and "tested via" paths, 973 of 1,061.
+
+An LLM is an optional, but useful, extra. It groups the changes by intent, rates the risk of each group, writes a summary, and writes lessons and quizzes on the more significant changes in the PR (if needed).
 
 It understands **TypeScript and JavaScript** (including TSX and JSX), **Python**, **Rust**, **Go**, **Java**, **Kotlin**, **Scala**, **C#**, **C**, **PHP** and **Ruby** (Rails included). Files in other languages still show up, but as ordinary line diffs.
 
@@ -65,6 +67,7 @@ perspica                 # review your current branch: commits, uncommitted and 
 perspica --web           # …in the browser
 perspica --pr 123 --web  # a GitHub pull request (uses the `gh` CLI)
 perspica --pr 123 --post # post the review on your own pull request
+perspica learn           # the concepts behind your change, with a quiz (needs an LLM)
 ```
 
 Other targets:
@@ -124,7 +127,7 @@ Optional. `-s` in the terminal, or **Analyze…** in the viewer (with a model pi
 
 If none is found, **Analyze…** in the viewer shows these steps, and *Check again* picks up a Claude Code login or Ollama without restarting. When there are several, the order is `--api-key` / `--provider` or `PERSPICA_API_KEY` (and `PERSPICA_PROVIDER`), then `ANTHROPIC_AUTH_TOKEN` (gateways), `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, Claude Code, Ollama; `--provider ollama` picks the local model over the rest. Prefer the environment to `--api-key`, which leaves the key in your shell history.
 
-The default Claude model is `claude-opus-5-5`; `--model claude-sonnet-5-5` is faster, `claude-haiku-5-5` (or the older `claude-haiku-4-5`) is a quick first pass. What's sent: the list of classified changes and the changed code, never whole files (Thorough may also read definitions and files under 200 lines from the changed files). Analyses are saved per diff in `.git/perspica/`, so reloading or running again doesn't pay for the same analysis twice; `--fresh` reruns. Up to 100,000 characters of changed code are sent (16,000 to a local model). For a bigger change, **Analyze…** says how big it is and offers to send all of it, and `--full-context` does the same in the terminal; otherwise the model is told which files it can't see.
+The default Claude model is `claude-opus-5-5`; `--model claude-sonnet-5-5` is faster, `claude-haiku-5-5` (or the older `claude-haiku-4-5`) is a quick first pass. What's sent: the list of classified changes and the changed code, never whole files (Thorough may also read definitions and files under 200 lines from the changed files). Analyses are saved per diff in `.git/perspica/`, so reloading or running again doesn't pay for the same analysis twice, even after upgrading perspica; `--fresh` reruns. Up to 100,000 characters of changed code are sent (16,000 to a local model). For a bigger change, **Analyze…** says how big it is and offers to send all of it, and `--full-context` does the same in the terminal; otherwise the model is told which files it can't see.
 
 ## Learn
 
@@ -142,7 +145,9 @@ Each concept has:
 
 <sub>Learn on [pallets/flask#5818](https://github.com/pallets/flask/pull/5818) (architecture diagram), [charmbracelet/lipgloss#591](https://github.com/charmbracelet/lipgloss/pull/591) (a hands-on piece and a quiz) and [encode/uvicorn#2985](https://github.com/encode/uvicorn/pull/2985) (an animation and a quiz). [Full-quality video (MP4)](docs/media/perspica-learn-demo.mp4).</sub>
 
-Learn uses the same setup as [LLM analysis](#llm-analysis): open the tab, pick a model, and perspica looks for concepts. Each lesson is written the first time you open its concept, and saved in `.git/perspica/` with the analysis, so it's only written once. A second pass checks each lesson against the code and fixes what's wrong, and the viewer fixes any text in the figure that overlaps, gets cut off or is too small to read. So a lesson takes a few minutes to write. If a lesson isn't good enough, **Rewrite…** writes it again, with a stronger model if you like. Lessons are kept in `--format html` exports, so a shared review keeps its lessons and quizzes.
+Learn uses the same setup as [LLM analysis](#llm-analysis): open the tab, pick a model, and perspica looks for concepts. It uses Claude Sonnet by default, since lessons are long; pick another model in the viewer or with `--model`. Each lesson is written the first time you open its concept, and saved in `.git/perspica/` with the analysis, so it's only written once. A second pass checks each lesson against the code and fixes what's wrong, and the viewer fixes any text in the figure that overlaps, gets cut off or is too small to read. So a lesson with a figure takes a few minutes to write. **Text only** in the dialog skips the figures, and lessons come much faster. If a lesson isn't good enough, **Rewrite…** writes it again, with a stronger model if you like. Lessons are kept in `--format html` exports, so a shared review keeps its lessons and quizzes.
+
+In the terminal, `perspica learn` finds the concepts, writes every lesson as text at once, prints them, and then asks the quiz questions one at a time. It takes the same options as a review, so `perspica learn --pr 123` or `perspica learn --staged` work too. The lessons and your answers are saved like the viewer's, so the viewer shows them and a posted comment can carry your score. Without a terminal (say, when your coding agent runs it), it prints the questions without their answers.
 
 ## Decisions
 
@@ -164,15 +169,15 @@ Nothing from your agent sessions goes in, so no prompts, no Decisions, etc...
 
 ## The GitHub Action
 
-The Action turns the comment into a check on the pull request, grades reviewers' quiz answers, and gives every pull request a summary, even when its author never ran perspica.
+The Action puts perspica's structural review on every pull request as a check. It needs no model, and nobody has to install anything. References and calls the change may have broken are marked on their lines, and when there's nothing like that the check says "Nothing to flag". When an author posts their review with perspica, the check carries that too, and grades reviewers' quiz answers if the author asked for a quiz.
 
 ### Set it up
 
 1. In your repository, run `perspica github init`. It writes `.github/workflows/perspica.yml`.
 2. Commit that file and merge it into your default branch. The workflow only runs from there, so nothing happens on pull requests until then.
-3. Optional, to let quizzes block merging, in the repository's **Settings → Branches**, add or edit the rule for your default branch, turn on **Require status checks to pass before merging**, and add `perspica`. It shows up in that list once the workflow has run on a pull request. We assumed most people wouldn't want to make passing the quiz mandatory, but if you do, the setting is there.
+3. Optional, to let quizzes block merging, in the repository's **Settings → Branches**, add or edit the rule for your default branch, turn on **Require status checks to pass before merging**, and add `perspica`. It shows up in that list once the workflow has run on a pull request. Most people won't want to make passing the quiz mandatory, but if you do, the setting is there.
 
-That's all for the repository. Authors post with `perspica --pr 123 --post` or **Post to PR…** in the viewer, which needs perspica and the `gh` CLI logged in. Reviewers don't install anything, they just read the comment and reply with `/quiz` + the answers (e.g. /quiz 1a 2d 3b 4c).
+That's all for the repository. Every pull request gets the structural check from then on. Authors who want more post with `perspica --pr 123 --post` or **Post to PR…** in the viewer, which needs perspica and the `gh` CLI logged in. Reviewers don't install anything, they just read the comment and reply with `/quiz` + the answers (e.g. /quiz 1a 2d 3b 4c).
 
 If you'd rather not install perspica to set it up, save this as `.github/workflows/perspica.yml`. It's the same file `perspica github init` writes:
 
@@ -211,7 +216,7 @@ jobs:
 On every pull request it keeps a **perspica** status up to date, which is the one to make required, and a **perspica review** check with the details and line notes:
 
 - With the author's comment: the summary, what each change is for, concerns and lessons on the check's page, and where the quiz stands.
-- Without one: perspica's structural review, which needs no model. That's what's mechanical, what's tests, which files are safe to skim, and references or calls the change may have broken, marked on their lines.
+- Without one: perspica's structural review, which needs no model. Its title starts with what it found, like "2 places may need updating" or "Nothing to flag". The page says what's mechanical, what's tests, and which files are safe to skim, and references or calls the change may have broken are marked on their lines.
 
 It runs when a pull request is opened or updated, and on comments and reviews. It installs the perspica release it was written for, and it reads the pull request's code but never runs it, so it's safe on pull requests from forks. It needs permission to write comments, checks and statuses, and only reads the code. On private repos, GitHub counts each run as about a minute of your Actions minutes.
 
@@ -227,6 +232,7 @@ Off by default. Run `perspica github init --require-author-quiz`, or set `requir
 - Agent sessions (`~/.claude/projects`, `~/.codex/sessions`) are read only for **your own** changes (uncommitted work, or commits authored with your git identity), never for someone else's PR. perspica says when it uses them; `--no-sessions` turns this off.
 - `--post` and **Post to PR…** send only the analysis, lessons and quiz to GitHub, after a preview. Your sessions stay on your machine.
 - The web viewer listens on `127.0.0.1` and only answers its own page: other hosts (DNS rebinding) and other sites' requests are refused.
+- The viewer and its `--format html` pages load nothing from the internet. Syntax highlighting ([highlight.js](https://highlightjs.org), BSD-3-Clause) is built in.
 - Learn's interactive pieces are written by the model, so they run in a sandboxed frame that can't reach the network or the rest of the page.
 
 ## Languages and file roles
@@ -240,35 +246,45 @@ File roles come from paths and codegen markers; override them in `.gitattributes
 
 ```
 Usage: perspica [OPTIONS] [OLD_FILE] [NEW_FILE]
+       perspica learn [OPTIONS]
+       perspica github init [--require-author-quiz]
 
 Arguments:
   [OLD_FILE]  Old file path
   [NEW_FILE]  New file path
 
 Options:
-  -l, --language <LANGUAGE>  Override language detection
-  -f, --format <FORMAT>      Output format: tty (default), json, web, html (the viewer saved as one file, see --out) [default: tty]
-      --out <OUT>            Where --format html writes the page [default: perspica-review.html]
-      --json                 Shorthand for --format json
-      --web                  Open results in browser
-      --port <PORT>          Port for web viewer (the next free port is used if taken) [default: 7890]
-      --no-open              Don't open a browser tab (web mode)
-      --no-color             Disable colored output
-      --show-noise           Show mechanical changes (formatting, renames, moves) in full in the terminal
-      --staged               Diff staged changes
-      --git [<GIT>]          Diff working tree against HEAD, or specify a commit range (a..b, a...b, or a ref)
-      --pr <PR>              Review a GitHub pull request by number (uses the `gh` CLI)
-      --branch [<BASE>]      Review the current branch against its merge-base with <BASE> (default: origin/HEAD, main or master). What `perspica` does with no arguments
-  -s, --summarize            Group changes by intent, with risk and a summary, using an LLM. Sends the change list and changed code, never whole files
-  -d, --deep                 Thorough analysis: the LLM may first read definitions and small files from the changed files. Slower. Implies -s
-      --api-key <API_KEY>    LLM API key (better: set it in the environment, see the README)
-      --provider <PROVIDER>  With --api-key: anthropic (default) or openai. `ollama` needs no key and uses a local model
-      --model <MODEL>        Model to use instead of the provider's default
-      --no-sessions          Don't read the Claude Code or Codex sessions behind your change (your prompts are shown, and sent with -s). Never read for other people's changes
-      --fresh                Run the LLM analysis again even if a saved one matches this diff
-      --full-context         Send all of the changed code to the LLM, however large. By default perspica sends up to 100,000 characters (16,000 for local models)
-  -h, --help                 Print help
-  -V, --version              Print version
+  -l, --language <LANGUAGE>    Override language detection
+  -f, --format <FORMAT>        Output format: tty (default), json, web, html (the viewer saved as one file, see --out) [default: tty]
+      --out <OUT>              Where --format html writes the page [default: perspica-review.html]
+      --json                   Shorthand for --format json
+      --web                    Open results in browser
+      --port <PORT>            Port for web viewer (the next free port is used if taken) [default: 7890]
+      --no-open                Don't open a browser tab (web mode)
+      --no-color               Disable colored output
+      --show-noise             Show mechanical changes (formatting, renames, moves) in full in the terminal
+      --full-diff              Print new and deleted files in full in the terminal (by default the first 40 lines)
+      --staged                 Diff staged changes
+      --git [<GIT>]            Diff working tree against HEAD, or specify a commit range (a..b, a...b, or a ref)
+      --pr <PR>                Review a GitHub pull request by number (uses the `gh` CLI)
+      --branch [<BASE>]        Review the current branch against its merge-base with <BASE> (default: origin/HEAD, main or master). What `perspica` does with no arguments
+  -s, --summarize              Group changes by intent, with risk and a summary, using an LLM. Sends the change list and changed code, never whole files
+  -d, --deep                   Thorough analysis: the LLM may first read definitions and small files from the changed files. Slower. Implies -s
+      --api-key <API_KEY>      LLM API key (better: set it in the environment, see the README)
+      --provider <PROVIDER>    With --api-key: anthropic (default) or openai. `ollama` needs no key and uses a local model
+      --model <MODEL>          Model to use instead of the provider's default
+      --no-sessions            Don't read the Claude Code or Codex sessions behind your change (your prompts are shown, and sent with -s and Find decisions). Never read for other people's changes
+      --fresh                  Run the LLM analysis again even if a saved one matches this diff. With `learn`, look for the concepts again
+      --full-context           Send all of the changed code to the LLM, however large. By default perspica sends up to 100,000 characters (16,000 for local models)
+      --post                   Post the review as one comment on your pull request, after a preview (uses the `gh` CLI). Posting again updates it. Nothing from your agent sessions goes in
+      --yes                    With --post: don't ask before posting
+      --concerns [<BOOL>]      With --post: include Analyze's concerns (=false to leave them out). Remembered for next time [possible values: true, false]
+      --lessons [<BOOL>]       With --post: include the lessons and their quiz. Remembered [possible values: true, false]
+      --quiz-score [<BOOL>]    With --post: include your quiz score, once you've answered every question in Learn. Remembered [possible values: true, false]
+      --ask-quiz [<BOOL>]      With --post: suggest reviewers take the quiz. It's optional for them. Remembered [possible values: true, false]
+      --require-quiz [<BOOL>]  With --post: have the perspica check wait until a reviewer passes the quiz. Make the check required to keep the PR from merging until then. Needs the check in the repo (`perspica github init`). Remembered [possible values: true, false]
+  -h, --help                   Print help
+  -V, --version                Print version
 ```
 
 Viewer shortcuts: `j`/`k` next/previous change · `n`/`p` next/previous file or group · `v` mark viewed and go to the next unviewed file · `f`/`i`/`r` by file / by intent / reading order · `m` show/hide mechanical changes · `u`/`s` unified/split · `/` filter · `l` switch between Review and Learn · `d` switch to Decisions and back · `e`/`q` explanation/quiz in Learn (`j`/`k` change concept) · `?` all shortcuts.
@@ -284,7 +300,7 @@ Viewer shortcuts: `j`/`k` next/previous change · `n`/`p` next/previous file or 
 
 ```
 crates/perspica-core/src   parser · diff · classify · cross_file · annotate · roles · flow · languages/
-crates/perspica-cli/src    main · git · sessions · intel · llm · deep · web · render_tty
+crates/perspica-cli/src    main · git · sessions · intel · llm · deep · web · render_tty · learn · decisions · github
 crates/perspica-cli/web    the viewer (no build step)
 tests/fixtures             change-type fixtures, and real PRs from other projects (tests/fixtures/real)
 ```
