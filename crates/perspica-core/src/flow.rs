@@ -124,6 +124,8 @@ pub(crate) struct Graph<'a> {
     out: Vec<Vec<usize>>,
     /// node → changed-entry ids located in it.
     entries: Vec<Vec<ManifestEntryId>>,
+    /// Methods of a class added whole. They carry the class's entry, since they have none of their own.
+    inherited: HashSet<usize>,
 }
 
 /// The graph as built, for measuring it against a compiler's answer (`PERSPICA_GRAPH_DEBUG=1`).
@@ -484,7 +486,21 @@ impl<'a> Graph<'a> {
                 }
             }
         }
-        Graph { nodes, out, entries }
+        // A class added whole is one entry, at its first line, so its methods get none of their own. They're
+        // as new as the class, so they count as changed too, with its entry. Calls to them then show in the
+        // reading order, and tests that reach them in test reach.
+        let mut inherited = HashSet::new();
+        for (t, tn) in nodes.iter().enumerate() {
+            let added: Vec<ManifestEntryId> = entries[t].iter().copied().filter(|&id| is_added_type(&analyses[tn.file], id)).collect();
+            if added.is_empty() { continue; }
+            for (m, mn) in nodes.iter().enumerate() {
+                if m != t && mn.kind == StepKind::Function && entries[m].is_empty() && contains(tn, mn) {
+                    entries[m] = added.clone();
+                    inherited.insert(m);
+                }
+            }
+        }
+        Graph { nodes, out, entries, inherited }
     }
 
     fn changed(&self, i: usize) -> bool {
@@ -545,8 +561,11 @@ impl<'a> Graph<'a> {
             }
             seen.len()
         };
+        // A new class's method that no changed code calls, and that calls none, adds nothing to the order.
+        // The class's own step stands for it.
+        let quiet = |i: usize| self.inherited.contains(&i) && !callers.contains_key(&i) && callees.get(&i).is_none_or(Vec::is_empty);
         // Entry points: nothing changed calls them. Bigger flows first, then file order.
-        let mut roots: Vec<usize> = changed.iter().copied().filter(|i| !callers.contains_key(i)).collect();
+        let mut roots: Vec<usize> = changed.iter().copied().filter(|&i| !callers.contains_key(&i) && !quiet(i)).collect();
         roots.sort_by_key(|&i| (std::cmp::Reverse(reach(i)), self.nodes[i].file, self.nodes[i].span.0));
 
         let flat = |i: usize, kind: StepKind| ReadingStep {
@@ -591,7 +610,7 @@ impl<'a> Graph<'a> {
         }
         // Cycles with no entry point.
         for &i in &changed {
-            if !shown.contains(&i) {
+            if !shown.contains(&i) && !quiet(i) {
                 visit(i, &mut steps, &mut shown);
             }
         }
@@ -615,13 +634,22 @@ impl<'a> Graph<'a> {
             origin.insert(t, vec![t]);
             queue.push_back(t);
         }
+        // A test that uses a class runs the methods the language calls for it, like `__enter__` in a `with`.
+        let mut implicit: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (c, cn) in self.nodes.iter().enumerate().filter(|(_, n)| n.kind == StepKind::Type) {
+            let hooks: Vec<usize> = self.nodes.iter().enumerate()
+                .filter(|(m, mn)| *m != c && mn.kind == StepKind::Function && runs_implicitly(&mn.name) && contains(cn, mn))
+                .map(|(m, _)| m).collect();
+            if !hooks.is_empty() { implicit.insert(c, hooks); }
+        }
         while let Some(n) = queue.pop_front() {
             let d = depth[&n];
             if d >= MAX_TEST_DEPTH {
                 continue;
             }
             let from = origin[&n].clone();
-            for &t in &self.out[n] {
+            let next: Vec<usize> = self.out[n].iter().chain(implicit.get(&n).into_iter().flatten()).copied().collect();
+            for &t in &next {
                 if self.nodes[t].is_test {
                     continue;
                 }
@@ -655,7 +683,8 @@ impl<'a> Graph<'a> {
                 continue;
             }
             // Only functions/methods: the thing a test exercises.
-            let Some(entry_id) = self.entries[i].iter().copied().find(|id| is_function_entry(a, *id)) else { continue };
+            let own = self.entries[i].iter().copied().find(|id| is_function_entry(a, *id));
+            let Some(entry_id) = own.or_else(|| self.inherited.contains(&i).then(|| self.entries[i][0])) else { continue };
             let (via, tests) = if depth.contains_key(&i) {
                 let label = |node: &Node| if node.unnamed { unnamed_label(node.source_text) } else { node.name.clone() };
                 let mut path = vec![label(n)];
@@ -819,6 +848,19 @@ fn changed_locations(a: &InternalAnalysis) -> Vec<(ManifestEntryId, Location)> {
     v.extend(m.renames.iter().flat_map(|e| e.locations.iter().map(move |l| (e.id, l.clone()))));
     v.extend(m.extracted_functions.iter().flat_map(|e| e.locations_new.iter().map(move |l| (e.id, l.clone()))));
     v
+}
+
+/// A class or other type added whole.
+fn is_added_type(a: &InternalAnalysis, id: ManifestEntryId) -> bool {
+    use crate::manifest::SymbolKind;
+    a.result.manifest.logic_changes.iter().any(|e| e.id == id && e.description == "added" && matches!(e.kind, SymbolKind::Class | SymbolKind::Type))
+}
+
+/// Methods the language runs on its own when a class is built or used in a `with` block. Other hooks like
+/// `__eq__` or `__repr__` only run for code the graph can't see, so they don't count.
+fn runs_implicitly(name: &str) -> bool {
+    let last = name.rsplit(['.', ':']).next().unwrap_or(name);
+    matches!(last, "constructor" | "__init__" | "__new__" | "__post_init__" | "__enter__" | "__exit__" | "__aenter__" | "__aexit__")
 }
 
 fn is_function_entry(a: &InternalAnalysis, id: ManifestEntryId) -> bool {

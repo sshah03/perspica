@@ -1240,6 +1240,39 @@ mod tests {
     }
 
     #[test]
+    fn test_methods_of_an_added_class_join_the_reading_order() {
+        let old = "export function run() { return 0; }\n";
+        let new = "class Config {\n    static load() {\n        return 1;\n    }\n    static save() {\n        return 2;\n    }\n}\n\n\
+            export function run() {\n    return Config.load();\n}\n";
+        let files = vec![cross_file::FileChange::new("a.ts", old, new, Language::TypeScript)];
+        let result = analyze_multi(&files).unwrap();
+        let order = &result.cross_file.reading_order;
+        let step = |name: &str| order.iter().find(|s| s.name == name);
+        // The call shows under its caller, and carries the class's entry.
+        let load = step("Config.load").unwrap_or_else(|| panic!("{order:?}"));
+        assert_eq!(load.called_by, vec!["run"], "{order:?}");
+        assert_eq!(load.entry_ids, step("Config").unwrap().entry_ids);
+        assert_eq!(step("run").unwrap().calls, vec!["Config.load"]);
+        // A method nothing changed calls is left to the class's own step.
+        assert!(step("Config.save").is_none(), "{order:?}");
+    }
+
+    #[test]
+    fn test_tests_reach_a_new_class_through_its_constructor() {
+        let src = "export class Cache {\n    constructor() {\n        this.items = [];\n    }\n    get(k) {\n        return this.items[k];\n    }\n}\n";
+        let test = "import { Cache } from './cache';\n\ntest('starts empty', () => {\n    expect(new Cache()).toBeTruthy();\n});\n";
+        let files = vec![
+            cross_file::FileChange::new("src/cache.ts", "", src, Language::TypeScript),
+            cross_file::FileChange::new("src/cache.test.ts", "", test, Language::TypeScript),
+        ];
+        let result = analyze_multi(&files).unwrap();
+        let reach = |name: &str| result.cross_file.test_reach.iter().find(|t| t.name == name).map(|t| t.via.clone());
+        // `new Cache()` runs the constructor, but not `get`.
+        assert_eq!(reach("Cache.constructor").as_deref().and_then(|v| v.last()).map(String::as_str), Some("Cache.constructor"), "{:?}", result.cross_file.test_reach);
+        assert_eq!(reach("Cache.get"), Some(vec![]), "{:?}", result.cross_file.test_reach);
+    }
+
+    #[test]
     fn test_go_struct_fields_are_extracted() {
         let tree = parser::parse("package a\n\ntype Opts struct {\n\tName string\n\tA, B int\n\t*Base\n}\n", &*languages::get_language_support(Language::Go)).unwrap();
         let Some(parser::SemanticItem::Class { fields, .. }) = tree.items.iter().find(|i| i.name() == Some("Opts")) else { panic!("{:?}", tree.items) };

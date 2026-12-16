@@ -65,6 +65,11 @@ fn flask_5928_teardown_errors() {
     // The PR's new tests exercise every changed function.
     assert!(!r.cross_file.test_reach.is_empty());
     assert!(r.cross_file.test_reach.iter().all(|t| !t.via.is_empty()), "{:?}", r.cross_file.test_reach);
+    // That includes the new class's methods, which Python runs for a `with` block.
+    for name in ["_CollectErrors.__enter__", "_CollectErrors.__exit__"] {
+        let t = r.cross_file.test_reach.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("{name} in {:?}", r.cross_file.test_reach));
+        assert!(t.via.iter().any(|v| v == "_CollectErrors"), "reached through the class: {:?}", t.via);
+    }
 
     // Nothing to flag: no stale references, no stale call sites.
     assert!(r.cross_file.broken_references.is_empty(), "{:?}", r.cross_file.broken_references);
