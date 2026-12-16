@@ -361,7 +361,7 @@ const SLOT_JSX: u8 = 3;
 /// Where names are introduced rather than used: parameters, closure parameters, destructuring.
 const PATTERNS: &[&str] = &["parameters", "formal_parameters", "parameter_list", "class_parameters", "closure_parameters",
     "lambda_parameters", "tuple_struct_pattern", "tuple_pattern", "struct_pattern", "slice_pattern", "pattern_list",
-    "object_pattern", "array_pattern", "required_parameter", "optional_parameter"];
+    "object_pattern", "array_pattern", "required_parameter", "optional_parameter", "parenthesized_variable_designation"];
 
 fn capitalized(text: &str) -> bool {
     text.chars().next().is_some_and(|c| c.is_ascii_uppercase())

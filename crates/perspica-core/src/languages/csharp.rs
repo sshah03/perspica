@@ -34,8 +34,8 @@ impl LanguageSupport for CSharpSupport {
     }
 }
 
-/// A block namespace nests its members, so take them out of it. A file-scoped
-/// `namespace A.B;` comes before its members, which are already top-level.
+/// A namespace nests its members, so take them out of it. A block namespace holds them in its body.
+/// A file-scoped `namespace A.B;` holds them directly, after its name.
 fn extract_into(node: &tree_sitter::Node, source: &str, items: &mut Vec<SemanticItem>) {
     match node.kind() {
         "namespace_declaration" => {
@@ -46,13 +46,31 @@ fn extract_into(node: &tree_sitter::Node, source: &str, items: &mut Vec<Semantic
                 }
             }
         }
-        "file_scoped_namespace_declaration" | "{" | "}" | ";" => {}
+        "file_scoped_namespace_declaration" => {
+            let name = node.child_by_field_name("name").map(|n| n.id());
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                if child.is_named() && Some(child.id()) != name {
+                    extract_into(&child, source, items);
+                }
+            }
+        }
+        "{" | "}" | ";" | "#" => {}
+        // A directive on its own line, like `#region`, `#endif` or `#nullable disable`, is a marker and
+        // not an item. One that holds the code of an inactive branch (`#else` up to `#endif`) stays one.
+        kind if kind.starts_with("preproc_") && directive_line(node) => {}
         _ => {
             if let Some(item) = extract_item(node, source) {
                 items.push(item);
             }
         }
     }
+}
+
+/// The node covers one line, its end counted at the start of the next.
+fn directive_line(node: &tree_sitter::Node) -> bool {
+    let (start, end) = (node.start_position(), node.end_position());
+    end.row == start.row || (end.row == start.row + 1 && end.column == 0)
 }
 
 fn extract_item(node: &tree_sitter::Node, source: &str) -> Option<SemanticItem> {
