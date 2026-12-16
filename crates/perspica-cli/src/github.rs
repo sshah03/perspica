@@ -1288,9 +1288,16 @@ async fn run_action() -> Result<(), String> {
     };
     let event_name = env("GITHUB_EVENT_NAME")?;
     let event: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(env("GITHUB_EVENT_PATH")?).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    // On a pull request from a fork, these events get a token that can't write. perspica-fork.yml runs when
+    // this run finishes, with one that can, and does the work then.
+    if matches!(event_name.as_str(), "pull_request" | "pull_request_review") && from_fork(&event, &api.repo) {
+        println!("perspica: this pull request is from a fork, so this run can't write to it. The perspica-fork workflow updates it when this run finishes.");
+        return Ok(());
+    }
     let number = match event_name.as_str() {
         "pull_request" | "pull_request_target" | "pull_request_review" => event["pull_request"]["number"].as_u64(),
         "issue_comment" if !event["issue"]["pull_request"].is_null() => event["issue"]["number"].as_u64(),
+        "workflow_run" => relayed_pr(&api, &event).await?,
         _ => None,
     };
     let Some(number) = number else {
@@ -1374,6 +1381,30 @@ async fn run_action() -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the event's pull request comes from another repository. A fork that's since been deleted counts.
+fn from_fork(event: &serde_json::Value, repo: &str) -> bool {
+    event["pull_request"]["head"]["repo"]["full_name"].as_str().is_none_or(|r| !r.eq_ignore_ascii_case(repo))
+}
+
+/// For perspica-fork.yml: the open pull request that the perspica run it follows was for. GitHub leaves the
+/// run's own list of pull requests empty when the branch is in a fork, so this asks by the fork's branch.
+async fn relayed_pr(api: &Api, event: &serde_json::Value) -> Result<Option<u64>, String> {
+    let run = &event["workflow_run"];
+    let (Some(owner), Some(branch)) = (run["head_repository"]["owner"]["login"].as_str(), run["head_branch"].as_str()) else {
+        return Ok(None);
+    };
+    let mut url = reqwest::Url::parse(&format!("{}/repos/{}/pulls", api.base, api.repo)).map_err(|e| e.to_string())?;
+    url.query_pairs_mut().append_pair("state", "open").append_pair("head", &format!("{owner}:{branch}")).append_pair("per_page", "100");
+    let prs = api.send(reqwest::Method::GET, url.as_str(), None).await?;
+    Ok(pick_relayed(&prs, run["head_sha"].as_str().unwrap_or_default()))
+}
+
+/// The pull request at the run's commit, or else the branch's newest one, which has moved on since.
+fn pick_relayed(prs: &serde_json::Value, sha: &str) -> Option<u64> {
+    let prs = prs.as_array()?;
+    prs.iter().find(|p| p["head"]["sha"] == sha).or(prs.first()).and_then(|p| p["number"].as_u64())
+}
+
 /// perspica's structural review of the PR, run by this same binary. It reads the code and runs none of it.
 fn review_pr(number: u64, head: &str, files_url: &str) -> Result<Stamp, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -1413,18 +1444,18 @@ fn status_description(title: &str) -> String {
 
 // --- Setting up the Action ---
 
+/// What reviews pull requests and grades the quiz, in `.github/workflows/perspica.yml`.
 pub fn workflow(author_quiz: bool) -> String {
     let v = env!("CARGO_PKG_VERSION");
     format!(r#"# perspica: a summary check on every pull request, and the reviewer quiz when an author asks for one.
-# Written by `perspica github init`.
+# Written by `perspica github init`, with perspica-fork.yml.
 name: perspica
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
   issue_comment:
     types: [created, edited]
-  # Reviewers can answer the quiz as they approve. On a PR from a fork this event can't write, so those
-  # answers are graded on the next event instead.
+  # Reviewers can answer the quiz as they approve.
   pull_request_review:
     types: [submitted]
 permissions:
@@ -1441,7 +1472,7 @@ jobs:
   update:
     # Comments only matter on pull requests: perspica's own, and quiz answers.
     if: >-
-      github.event_name == 'pull_request_target' || github.event_name == 'pull_request_review' ||
+      github.event_name == 'pull_request' || github.event_name == 'pull_request_review' ||
       (github.event.issue.pull_request && (contains(github.event.comment.body, 'perspica:data') || contains(github.event.comment.body, '/quiz')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -1451,6 +1482,44 @@ jobs:
         with:
           # "true": the check waits until the pull request's author has answered every question in
           # perspica's quiz right. They can retake it. Make the check required to block merging until then.
+          require-author-quiz: "{author_quiz}"
+"#)
+}
+
+/// What updates the check on pull requests from forks, in `.github/workflows/perspica-fork.yml`.
+pub fn fork_workflow(author_quiz: bool) -> String {
+    let v = env!("CARGO_PKG_VERSION");
+    format!(r#"# perspica: the check on pull requests from forks.
+# Written by `perspica github init`, with perspica.yml.
+#
+# On a pull request from a fork, GitHub gives perspica.yml a token that can't write, so it can't update
+# the check. This runs when perspica.yml finishes, from your default branch, with a token that can. It
+# reads the pull request through GitHub's API and runs none of its code.
+name: perspica-fork
+on:
+  workflow_run:
+    workflows: [perspica]
+    types: [completed]
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  checks: write
+  statuses: write
+concurrency:
+  group: perspica-fork-${{{{ github.event.workflow_run.head_repository.full_name }}}}-${{{{ github.event.workflow_run.head_branch }}}}
+jobs:
+  update:
+    # Only for a fork's pull request. Otherwise perspica.yml has done it already, and this is skipped.
+    if: >-
+      github.event.workflow_run.head_repository.full_name != github.repository &&
+      (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'pull_request_review')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: sshah03/perspica@v{v}
+        with:
+          # Keep this the same as in perspica.yml.
           require-author-quiz: "{author_quiz}"
 "#)
 }
@@ -1479,27 +1548,29 @@ fn init(author_quiz: bool) {
         eprintln!("perspica: run this inside the repository");
         std::process::exit(1);
     };
-    let path = root.join(".github/workflows/perspica.yml");
-    let text = workflow(author_quiz);
-    let before = std::fs::read_to_string(&path).ok();
-    if before.as_deref() == Some(text.as_str()) {
-        println!(".github/workflows/perspica.yml is already up to date.");
-    } else {
+    for (name, text) in [("perspica.yml", workflow(author_quiz)), ("perspica-fork.yml", fork_workflow(author_quiz))] {
+        let path = root.join(".github/workflows").join(name);
+        let before = std::fs::read_to_string(&path).ok();
+        if before.as_deref() == Some(text.as_str()) {
+            println!(".github/workflows/{name} is already up to date.");
+            continue;
+        }
         if let Err(e) = std::fs::create_dir_all(path.parent().expect("has a parent")).and_then(|_| std::fs::write(&path, &text)) {
             eprintln!("perspica: couldn't write {}: {e}", path.display());
             std::process::exit(1);
         }
-        println!("{} .github/workflows/perspica.yml.", if before.is_some() { "Updated" } else { "Wrote" });
+        println!("{} .github/workflows/{name}.", if before.is_some() { "Updated" } else { "Wrote" });
     }
     let settings = crate::git::repo_identity().and_then(|(_, url)| url).map(|u| format!("{u}/settings/branches")).unwrap_or_else(|| "the repository's Settings, under Branches".into());
     println!("
 Next:
-  1. Commit it and merge it into your default branch. Pull requests get the check from there.
+  1. Commit both and merge them into your default branch. Pull requests get the check from there.
   2. Post from your machine with `perspica --pr <number> --post`, or Post in the viewer.
 
-Every pull request then gets a perspica check with a summary. When an author asks reviewers to
-take the quiz, the check waits until one passes. To keep a pull request from merging until then,
-make `{CHECK}` a required check in {settings}.");
+Every pull request then gets a perspica check with a summary. perspica-fork.yml is what updates it
+on pull requests from forks. When an author asks reviewers to take the quiz, the check waits until
+one passes. To keep a pull request from merging until then, make `{CHECK}` a required check in
+{settings}.");
 }
 
 #[cfg(test)]
@@ -1850,11 +1921,29 @@ mod tests {
     }
 
     #[test]
+    fn forks_are_left_to_the_relay() {
+        let pr = |head: serde_json::Value| serde_json::json!({ "pull_request": { "number": 3, "head": { "repo": head } } });
+        assert!(!from_fork(&pr(serde_json::json!({ "full_name": "Owner/Repo" })), "owner/repo"));
+        assert!(from_fork(&pr(serde_json::json!({ "full_name": "someone/repo" })), "owner/repo"));
+        assert!(from_fork(&pr(serde_json::Value::Null), "owner/repo"), "a deleted fork");
+        let prs = serde_json::json!([{ "number": 9, "head": { "sha": "new" } }, { "number": 4, "head": { "sha": "old" } }]);
+        assert_eq!(pick_relayed(&prs, "old"), Some(4));
+        assert_eq!(pick_relayed(&prs, "gone"), Some(9), "the branch moved on since the run");
+        assert_eq!(pick_relayed(&serde_json::json!([]), "old"), None);
+    }
+
+    #[test]
     fn the_workflow_pins_this_version() {
         let v = env!("CARGO_PKG_VERSION");
         let w = workflow(false);
         assert!(w.contains(&format!("uses: sshah03/perspica@v{v}")));
-        assert!(w.contains("pull_request_target") && w.contains("pull_request_review:"));
+        // GitHub blocks pull_request_target on public repos by default, so a run would fail before it starts.
+        assert!(w.contains("  pull_request:\n") && !w.contains("pull_request_target") && w.contains("pull_request_review:"));
+        let f = fork_workflow(false);
+        assert!(f.contains(&format!("uses: sshah03/perspica@v{v}")) && f.contains("workflows: [perspica]") && w.contains("\nname: perspica\n"),
+            "perspica-fork.yml follows perspica.yml by its name");
+        assert!(f.contains("statuses: write") && f.contains("checks: write"));
+        assert!(!requires_author_quiz(&f) && requires_author_quiz(&fork_workflow(true)));
         assert!(w.contains("pull-requests: write"), "the Action replies to quiz answers on the pull request");
         assert!(w.contains("statuses: write"), "the gate is a commit status");
         assert_eq!(status_description(&"x".repeat(200)).chars().count(), 140);

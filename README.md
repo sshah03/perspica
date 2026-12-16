@@ -173,18 +173,18 @@ The Action puts perspica's structural review on every pull request as a check. I
 
 ### Set it up
 
-1. In your repository, run `perspica github init`. It writes `.github/workflows/perspica.yml`.
-2. Commit that file and merge it into your default branch. The workflow only runs from there, so nothing happens on pull requests until then.
+1. In your repository, run `perspica github init`. It writes `.github/workflows/perspica.yml`, and `perspica-fork.yml` for pull requests from forks.
+2. Commit both files and merge them into your default branch. The workflow only runs from there, so nothing happens on pull requests until then.
 3. Optional, to let quizzes block merging, in the repository's **Settings → Branches**, add or edit the rule for your default branch, turn on **Require status checks to pass before merging**, and add `perspica`. It shows up in that list once the workflow has run on a pull request. Most people won't want to make passing the quiz mandatory, but if you do, the setting is there.
 
 That's all for the repository. Every pull request gets the structural check from then on. Authors who want more post with `perspica --pr 123 --post` or **Post to PR…** in the viewer, which needs perspica and the `gh` CLI logged in. Reviewers don't install anything, they just read the comment and reply with `/quiz` + the answers (e.g. /quiz 1a 2d 3b 4c).
 
-If you'd rather not install perspica to set it up, save this as `.github/workflows/perspica.yml`. It's the same file `perspica github init` writes:
+If you'd rather not install perspica to set it up, save these two files. They're what `perspica github init` writes, without its comments. First `.github/workflows/perspica.yml`:
 
 ```yaml
 name: perspica
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
   issue_comment:
     types: [created, edited]
@@ -201,8 +201,37 @@ concurrency:
 jobs:
   update:
     if: >-
-      github.event_name == 'pull_request_target' || github.event_name == 'pull_request_review' ||
+      github.event_name == 'pull_request' || github.event_name == 'pull_request_review' ||
       (github.event.issue.pull_request && (contains(github.event.comment.body, 'perspica:data') || contains(github.event.comment.body, '/quiz')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: sshah03/perspica@v0.5.1
+        with:
+          require-author-quiz: "false"
+```
+
+Then `.github/workflows/perspica-fork.yml`:
+
+```yaml
+name: perspica-fork
+on:
+  workflow_run:
+    workflows: [perspica]
+    types: [completed]
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  checks: write
+  statuses: write
+concurrency:
+  group: perspica-fork-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+jobs:
+  update:
+    if: >-
+      github.event.workflow_run.head_repository.full_name != github.repository &&
+      (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'pull_request_review')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -218,7 +247,7 @@ On every pull request it keeps a **perspica** status up to date, which is the on
 - With the author's comment: the summary, what each change is for, concerns and lessons on the check's page, and where the quiz stands.
 - Without one: perspica's structural review, which needs no model. Its title starts with what it found, like "2 places may need updating" or "Nothing to flag". The page says what's mechanical, what's tests, and which files are safe to skim, and references or calls the change may have broken are marked on their lines.
 
-It runs when a pull request is opened or updated, and on comments and reviews. It installs the perspica release it was written for, and it reads the pull request's code but never runs it, so it's safe on pull requests from forks. It needs permission to write comments, checks and statuses, and only reads the code. On private repos, GitHub counts each run as about a minute of your Actions minutes.
+It runs when a pull request is opened or updated, and on comments and reviews. It installs the perspica release it was written for, and it reads the pull request's code but never runs it. It needs permission to write comments, checks and statuses, and only reads the code. On a pull request from a fork, GitHub gives `perspica.yml` a token that can't write, so `perspica-fork.yml` runs right after it, from your default branch, and updates the check instead. It never runs the fork's code either. On private repos, GitHub counts each run as about a minute of your Actions minutes. The second workflow only runs for forks, so most pull requests cost one run.
 
 After upgrading perspica, run `perspica github init` again to move the workflow to the new version, or let Dependabot update the `uses` line.
 

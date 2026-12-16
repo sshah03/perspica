@@ -24,9 +24,13 @@ runs:
       env:
         GH_TOKEN: ${{ inputs.token }}
     # The base branch, for the review of a pull request with no perspica comment. Never the pull request's code.
+    # Not for a fork's pull_request run, which can't write and leaves the work to perspica-fork.yml.
     - uses: actions/checkout@v7
-      if: github.event_name == 'pull_request_target'
+      if: >-
+        (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+        github.event_name == 'pull_request_target' || github.event_name == 'workflow_run'
       with:
+        ref: ${{ github.event.pull_request.base.sha }}
         fetch-depth: 0
     - name: Install perspica
       shell: bash
