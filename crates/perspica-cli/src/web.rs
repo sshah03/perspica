@@ -732,3 +732,26 @@ async fn pr_post_handler(State(state): State<Arc<AppState>>, Json(req): Json<Pos
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": e.to_string() }))),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::HIGHLIGHT_JS;
+
+    /// The viewer only highlights a language the bundle has registered. Anything else shows as plain text,
+    /// so a language added to app.js's maps must be in the bundle too.
+    #[test]
+    fn the_bundle_has_every_grammar_the_viewer_asks_for() {
+        let app = include_str!("../web/app.js");
+        let mut asked = Vec::new();
+        for map in ["const LANG_MAP = {", "const EXT_MAP = {"] {
+            let start = app.find(map).unwrap_or_else(|| panic!("{map} not in app.js")) + map.len();
+            let body = &app[start..start + app[start..].find('}').unwrap()];
+            asked.extend(body.split(',').filter_map(|pair| pair.split(':').nth(1)).map(|v| v.trim().trim_matches('\'').to_string()));
+        }
+        assert!(asked.len() > 20, "{asked:?}");
+        let missing: Vec<&String> = asked.iter()
+            .filter(|l| !HIGHLIGHT_JS.contains(&format!("grmr_{l}:")) && !HIGHLIGHT_JS.contains(&format!("registerLanguage(\"{l}\"")))
+            .collect();
+        assert!(missing.is_empty(), "not in highlight.min.js: {missing:?}");
+    }
+}
