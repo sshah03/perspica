@@ -1290,7 +1290,7 @@ async fn run_action() -> Result<(), String> {
     let event: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(env("GITHUB_EVENT_PATH")?).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     // On a pull request from a fork, these events get a token that can't write. perspica-fork.yml runs when
     // this run finishes, with one that can, and does the work then.
-    if matches!(event_name.as_str(), "pull_request" | "pull_request_review") && from_fork(&event, &api.repo) {
+    if matches!(event_name.as_str(), "pull_request" | "pull_request_review") && from_fork(&event["pull_request"], &api.repo) {
         println!("perspica: this pull request is from a fork, so this run can't write to it. The perspica-fork workflow updates it when this run finishes.");
         return Ok(());
     }
@@ -1305,6 +1305,10 @@ async fn run_action() -> Result<(), String> {
         return Ok(());
     };
     let pr = api.send(reqwest::Method::GET, &format!("pulls/{number}"), None).await?;
+    if event_name == "workflow_run" && !from_fork(&pr, &api.repo) {
+        println!("perspica: pull request #{number} isn't from a fork, so the perspica workflow has updated it already.");
+        return Ok(());
+    }
     let head = pr["head"]["sha"].as_str().unwrap_or_default().to_string();
     let author = pr["user"]["login"].as_str().unwrap_or_default().to_string();
     let files_url = format!("{}/files", pr["html_url"].as_str().unwrap_or_default());
@@ -1381,28 +1385,32 @@ async fn run_action() -> Result<(), String> {
     Ok(())
 }
 
-/// Whether the event's pull request comes from another repository. A fork that's since been deleted counts.
-fn from_fork(event: &serde_json::Value, repo: &str) -> bool {
-    event["pull_request"]["head"]["repo"]["full_name"].as_str().is_none_or(|r| !r.eq_ignore_ascii_case(repo))
+/// Whether a pull request comes from another repository. A fork that's since been deleted counts.
+fn from_fork(pr: &serde_json::Value, repo: &str) -> bool {
+    pr["head"]["repo"]["full_name"].as_str().is_none_or(|r| !r.eq_ignore_ascii_case(repo))
 }
 
-/// For perspica-fork.yml: the open pull request that the perspica run it follows was for. GitHub leaves the
-/// run's own list of pull requests empty when the branch is in a fork, so this asks by the fork's branch.
+/// For perspica-fork.yml: the open pull request that the perspica run it follows was for. GitHub doesn't
+/// say for a fork's run, and on a review it even gives this repository as the head, so this looks for the
+/// run's commit among the open pull requests.
 async fn relayed_pr(api: &Api, event: &serde_json::Value) -> Result<Option<u64>, String> {
+    let mut open = vec![];
+    for page in 1..=10 {
+        let v = api.send(reqwest::Method::GET, &format!("pulls?state=open&per_page=100&page={page}"), None).await?;
+        let items = v.as_array().cloned().unwrap_or_default();
+        let full = items.len() == 100;
+        open.extend(items);
+        if !full { break; }
+    }
     let run = &event["workflow_run"];
-    let (Some(owner), Some(branch)) = (run["head_repository"]["owner"]["login"].as_str(), run["head_branch"].as_str()) else {
-        return Ok(None);
-    };
-    let mut url = reqwest::Url::parse(&format!("{}/repos/{}/pulls", api.base, api.repo)).map_err(|e| e.to_string())?;
-    url.query_pairs_mut().append_pair("state", "open").append_pair("head", &format!("{owner}:{branch}")).append_pair("per_page", "100");
-    let prs = api.send(reqwest::Method::GET, url.as_str(), None).await?;
-    Ok(pick_relayed(&prs, run["head_sha"].as_str().unwrap_or_default()))
+    Ok(pick_relayed(&open, run["head_sha"].as_str().unwrap_or_default(), run["head_repository"]["full_name"].as_str(), run["head_branch"].as_str()))
 }
 
-/// The pull request at the run's commit, or else the branch's newest one, which has moved on since.
-fn pick_relayed(prs: &serde_json::Value, sha: &str) -> Option<u64> {
-    let prs = prs.as_array()?;
-    prs.iter().find(|p| p["head"]["sha"] == sha).or(prs.first()).and_then(|p| p["number"].as_u64())
+/// The pull request at the run's commit, or else the one on the run's branch, which has moved on since.
+fn pick_relayed(prs: &[serde_json::Value], sha: &str, repo: Option<&str>, branch: Option<&str>) -> Option<u64> {
+    prs.iter().find(|p| !sha.is_empty() && p["head"]["sha"] == sha)
+        .or_else(|| prs.iter().find(|p| repo.is_some() && p["head"]["repo"]["full_name"].as_str() == repo && p["head"]["ref"].as_str() == branch))
+        .and_then(|p| p["number"].as_u64())
 }
 
 /// perspica's structural review of the PR, run by this same binary. It reads the code and runs none of it.
@@ -1510,9 +1518,10 @@ concurrency:
   group: perspica-fork-${{{{ github.event.workflow_run.head_repository.full_name }}}}-${{{{ github.event.workflow_run.head_branch }}}}
 jobs:
   update:
-    # Only for a fork's pull request. Otherwise perspica.yml has done it already, and this is skipped.
+    # Only for a fork's pull request, which is when GitHub lists no pull request for the run. Otherwise
+    # perspica.yml has done it already, and this is skipped.
     if: >-
-      github.event.workflow_run.head_repository.full_name != github.repository &&
+      toJSON(github.event.workflow_run.pull_requests) == '[]' &&
       (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'pull_request_review')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -1922,14 +1931,19 @@ mod tests {
 
     #[test]
     fn forks_are_left_to_the_relay() {
-        let pr = |head: serde_json::Value| serde_json::json!({ "pull_request": { "number": 3, "head": { "repo": head } } });
+        let pr = |head: serde_json::Value| serde_json::json!({ "number": 3, "head": { "repo": head } });
         assert!(!from_fork(&pr(serde_json::json!({ "full_name": "Owner/Repo" })), "owner/repo"));
         assert!(from_fork(&pr(serde_json::json!({ "full_name": "someone/repo" })), "owner/repo"));
         assert!(from_fork(&pr(serde_json::Value::Null), "owner/repo"), "a deleted fork");
-        let prs = serde_json::json!([{ "number": 9, "head": { "sha": "new" } }, { "number": 4, "head": { "sha": "old" } }]);
-        assert_eq!(pick_relayed(&prs, "old"), Some(4));
-        assert_eq!(pick_relayed(&prs, "gone"), Some(9), "the branch moved on since the run");
-        assert_eq!(pick_relayed(&serde_json::json!([]), "old"), None);
+        let head = |sha: &str, repo: &str, branch: &str| serde_json::json!({ "sha": sha, "ref": branch, "repo": { "full_name": repo } });
+        let prs = vec![
+            serde_json::json!({ "number": 9, "head": head("new", "someone/repo", "fix") }),
+            serde_json::json!({ "number": 4, "head": head("old", "other/repo", "main") }),
+        ];
+        assert_eq!(pick_relayed(&prs, "old", Some("owner/repo"), Some("main")), Some(4), "a review's run names this repo as the head");
+        assert_eq!(pick_relayed(&prs, "gone", Some("someone/repo"), Some("fix")), Some(9), "the branch moved on since the run");
+        assert_eq!(pick_relayed(&prs, "gone", Some("owner/repo"), Some("fix")), None);
+        assert_eq!(pick_relayed(&[], "old", None, None), None);
     }
 
     #[test]

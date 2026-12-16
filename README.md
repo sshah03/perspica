@@ -230,7 +230,7 @@ concurrency:
 jobs:
   update:
     if: >-
-      github.event.workflow_run.head_repository.full_name != github.repository &&
+      toJSON(github.event.workflow_run.pull_requests) == '[]' &&
       (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'pull_request_review')
     runs-on: ubuntu-latest
     timeout-minutes: 10
