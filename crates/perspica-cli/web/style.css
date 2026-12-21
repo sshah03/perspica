@@ -523,7 +523,7 @@ body.focused .focus-btn { display: none; }
 .viewed-toggle input:checked { border-color: var(--risk-low); background: var(--risk-low); }
 .viewed-toggle input:checked::after { content: ''; position: absolute; inset: -1.5px; background: var(--bg-1); -webkit-mask: var(--check) center / 14px no-repeat; mask: var(--check) center / 14px no-repeat; }
 .section.viewed > .section-head .path { color: var(--text-2); }
-.group-head .flow-file { color: var(--text-2); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.group-head .flow-file { color: var(--text-2); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 100000; }
 .group-head .flow-file:hover { color: var(--accent); text-decoration: underline; }
 .copy-btn { background: none; border: none; border-radius: var(--radius-sm); color: var(--text-3); cursor: pointer; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .copy-btn:hover { color: var(--text-0); background: var(--bg-2); }
