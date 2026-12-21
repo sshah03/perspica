@@ -455,10 +455,15 @@ function hasFlow() { return (S.data.cross_file?.reading_order || []).filter(s =>
 function hasLlmGroups() { return Array.isArray(S.data.intent_groups) && S.data.intent_groups.length > 0; }
 
 /** Progress in the unit of the current view: files by file, sections otherwise. */
-function renderProgress() {
-    const bySection = grouped() && groups.length;
+function progress() {
+    const bySection = !!(grouped() && groups.length);
     const total = bySection ? groups.length : S.data.files.length;
     const done = bySection ? groups.filter(g => S.groupsReviewed[g.key]).length : S.data.files.filter(f => S.viewed[f.new_path]).length;
+    return { bySection, total, done };
+}
+
+function renderProgress() {
+    const { bySection, total, done } = progress();
     const el = document.getElementById('review-progress');
     el.textContent = `${done}/${total}`;
     el.title = `${done} of ${total} ${bySection ? 'section' : 'file'}${pl(total)} marked as viewed (v)`;
@@ -482,8 +487,6 @@ function renderOverview() {
     el.classList.toggle('collapsed', S.overviewCollapsed);
     const t = totals();
     const review = Math.max(0, t.changed - t.mech - t.tests);
-    const pct = t.changed ? Math.round(t.mech * 100 / t.changed) : 0;
-    const tpct = t.changed ? Math.round(t.tests * 100 / t.changed) : 0;
     const cap = d.capabilities || {};
 
     // Summary: the model's, or a plain count. Its source goes in the section label.
@@ -492,7 +495,7 @@ function renderOverview() {
         ? `<p class="ov-summary analyzing"><span class="progress-line" aria-hidden="true"></span>Analyzing with ${esc(modelLabel(run.model))}${run.provider ? ` via ${esc(run.provider)}` : ''}${run.estimate ? `, ${esc(run.estimate.replace('≈', 'about'))}` : ''}. Keep reading; the summary and intent groups appear here when it's done.</p>`
         : d.summary
         ? `<p class="ov-summary">${richText(d.summary)}</p>`
-        : `<p class="ov-summary muted">${d.files.length} file${pl(d.files.length)} changed. ${review ? `<b>${review}</b> line${pl(review)} carry real changes` : 'No behavior-bearing changes detected'}${t.mech ? `; ${t.mech} are mechanical` : ''}.</p>`;
+        : '';
     let source = '';
     if (d.llm_error) source = `<span class="error">analysis failed: ${esc(truncate(d.llm_error, 160))}</span>`;
     else if (hasLlmGroups()) source = `${esc(modelLabel(d.llm_model))}${d.llm_saved_at ? ` · ${esc(ago(d.llm_saved_at))}` : ''}`;
@@ -501,32 +504,55 @@ function renderOverview() {
         cta = `<div class="ov-cta"><button class="link-btn" data-action="analyze">Analyze…</button> for a written summary, intent groups and risk${cap.llm ? '' : ' (with an LLM: a one-time setup)'}.</div>`;
     }
 
-    // Stats live in the header row: useful open or collapsed.
-    const stats = t.changed ? `<span class="ov-stats" title="${review} lines to review · ${t.tests} test lines · ${t.mech} mechanical">
-        <span class="focus-bar" aria-hidden="true"><span class="review" style="width:${100 - pct - tpct}%"></span><span class="tests" style="width:${tpct}%"></span><span class="mech" style="width:${pct}%"></span></span>
-        <span><b>${review}</b> to review</span>
-        ${t.tests ? `<span><b>${t.tests}</b> test${pl(t.tests)}</span>` : ''}
-        ${t.mech ? `<span><b>${t.mech}</b> mechanical</span>` : ''}
-        ${testReachStat()}
-    </span>` : '';
+    // How much of it needs reading.
+    const stats = t.changed ? `<section class="focus">
+        <div class="focus-bar" aria-hidden="true">${review ? `<span class="review" style="flex:${review}"></span>` : ''}${t.tests ? `<span class="tests" style="flex:${t.tests}"></span>` : ''}${t.mech ? `<span class="mech" style="flex:${t.mech}"></span>` : ''}</div>
+        <div class="focus-legend">
+            <span><span class="dot review"></span><b>${review}</b> line${pl(review)} to review</span>
+            ${t.tests ? `<span><span class="dot tests"></span><b>${t.tests}</b> in tests</span>` : ''}
+            ${t.mech ? `<span title="Formatting, comments, renames and unchanged moves"><span class="dot mech"></span><b>${t.mech}</b> mechanical</span>` : ''}
+            ${testReachStat()}
+        </div>
+    </section>` : '';
     const open = checkCount();
+    const src = d.source || {};
+    const where = src.pr_title ? [src.repo, src.label].filter(Boolean).join(' ') : src.repo || '';
+    const link = src.pr_title ? src.pr_url : src.repo_url;
     el.innerHTML = `
-        <div class="ov-head" data-action="toggle-overview">
-            <span class="chev">▼</span><h2>Overview</h2>
-            <span class="ov-files">${d.files.length} file${pl(d.files.length)} · <span class="add">+${t.add}</span> <span class="del">−${t.del}</span></span>
-            ${stats}
-            ${open ? `<span class="quick-open">${open} to check</span>` : ''}
+        <div class="ov-head" data-action="toggle-overview" title="Show or hide the overview"><h2>${richText(reviewTitle(), false)}</h2><span class="chev">▼</span></div>
+        <div class="ov-meta">
+            ${where ? (link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${esc(where)}</a>` : `<span>${esc(where)}</span>`) : ''}
+            <span>${d.files.length} file${pl(d.files.length)}</span>
+            <span><span class="add">+${t.add}</span> <span class="del">−${t.del}</span></span>
+            ${open ? `<span class="quick-open">${open} to check before merging</span>` : ''}
         </div>
         <div class="ov-body">
             <div class="ov-main">
-                <section>
-                    <div class="ov-label">Summary${source ? ` <span class="muted">· ${source}</span>` : ''}${hasLlmGroups() && S.mode !== 'intent' ? ` <button class="link-btn label-link" data-action="mode-intent">Review by intent</button>` : ''}</div>
+                ${summary || source || cta ? `<section>
+                    ${source || (hasLlmGroups() && S.mode !== 'intent') ? `<div class="ov-label">Summary${source ? ` <span class="muted">${source}</span>` : ''}${hasLlmGroups() && S.mode !== 'intent' ? ` <button class="link-btn label-link" data-action="mode-intent">Review by intent</button>` : ''}</div>` : ''}
                     ${summary}${cta}
-                </section>
+                </section>` : ''}
+                ${stats}
                 ${renderAskedFor()}
             </div>
             <aside class="ov-side">${renderCheck()}</aside>
         </div>`;
+    // The header repeats the title once this one scrolls away.
+    titleObserver?.disconnect();
+    titleObserver = new IntersectionObserver(es => document.body.classList.toggle('title-shown', es[es.length - 1].isIntersecting), { rootMargin: '-84px 0px 0px' });
+    titleObserver.observe(el.querySelector('h2'));
+}
+let titleObserver = null;
+
+/** The PR's title, or what's being compared when there isn't one. */
+function reviewTitle() {
+    const d = S.data, label = d.source?.label || '';
+    if (d.source?.pr_title) return d.source.pr_title;
+    const range = label.match(/^(\S+?)\.{2,3}(\S+)$/);
+    if (range) return `Changes from ${range[1]} to ${range[2]}`;
+    if (/^(staged changes|working tree)/.test(label)) return label[0].toUpperCase() + label.slice(1);
+    if (label) return label;
+    return d.files.length === 1 ? d.files[0].new_path : `${d.files.length} files compared`;
 }
 
 /** "Tests reach 17/26 changed functions"; hover for the ones they miss. */
@@ -627,7 +653,7 @@ function setChecked(key, on, input) {
     const label = card.querySelector('.ov-label .muted');
     if (label) label.textContent = `· ${open ? `${open} open` : 'all checked'}`;
     const quick = document.querySelector('#overview .quick-open');
-    if (quick) quick.textContent = open ? `${open} to check` : '';
+    if (quick) quick.textContent = open ? `${open} to check before merging` : '';
     if (!card.dataset.resort) {
         card.dataset.resort = '1';
         card.addEventListener('mouseleave', () => renderOverview(), { once: true });
@@ -644,6 +670,7 @@ function locLink(path, line) {
 // --- Sidebar ---
 function renderSidebar() {
     const el = document.getElementById('toc-content');
+    el.classList.remove('path');
     if (S.area === 'learn') { el.innerHTML = renderConceptList(); return; }
     if (S.area === 'decisions') { el.innerHTML = renderTopicList(); return; }
     document.querySelectorAll('.sidebar-tab').forEach(b => {
@@ -651,16 +678,17 @@ function renderSidebar() {
         if (b.dataset.tab === 'changes') b.innerHTML = `Changes<span class="count">${changeListCount()}</span>`;
     });
     const shows = sidebarShows();
+    el.classList.toggle('path', shows === 'groups');
     if (shows === 'changes') { el.innerHTML = renderChangeList(); }
     else {
         // The outline names what it maps, so it's never unclear why it changed.
-        const n = shows === 'files' ? S.data.files.length : groups.filter(g => !g.flow || !g.flow.repeat).length;
-        const unit = shows === 'files' ? 'file' : S.mode === 'flow' ? 'step' : 'group';
+        const { done, total } = progress();
+        const tip = shows === 'files' ? '' : S.mode === 'flow' ? 'Entry points first, then the changed functions they call.' : hasLlmGroups() ? 'What each set of changes is for, in the order to read them.' : '';
         const hint = shows === 'files' ? ''
-            : S.mode === 'flow' ? 'Entry points first, then the changed functions they call.'
-            : hasLlmGroups() ? 'What each set of changes is for, in the order to read them.'
+            : S.mode === 'flow' || hasLlmGroups() ? ''
             : 'Grouped by kind of change, most important first. <button class="link-btn" data-action="analyze">Analyze…</button> groups them by intent.';
-        const caption = `<div class="toc-caption"><div><b>${modeName()}</b> · ${n} ${unit}${pl(n)}</div>${hint ? `<div class="hint">${hint}</div>` : ''}</div>`;
+        const caption = `<div class="toc-caption"${tip ? ` title="${tip}"` : ''}><div class="cap-row"><b>${modeName()}</b><span>${done} of ${total} viewed</span></div>
+            <div class="progress" role="progressbar" aria-label="Viewed" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}"><span style="width:${total ? done * 100 / total : 0}%"></span></div>${hint ? `<div class="hint">${hint}</div>` : ''}</div>`;
         el.innerHTML = caption + (shows === 'files' ? renderFileTree() : renderGroupList());
     }
     applyFilter(document.getElementById('toc-filter').value);
@@ -727,11 +755,11 @@ function renderFileTree() {
             const viewed = !!S.viewed[f.new_path];
             const pad = 8 + depth * 14 + 12;
             html += `<div class="tree-row tree-file${viewed ? ' viewed' : ''}" data-fi="${fi}" style="padding-left:${pad}px" data-filter="${esc(f.new_path.toLowerCase())}" title="${esc(f.new_path)}">
-                <span class="status ${esc(f.status || 'M')}">${esc(f.status || 'M')}</span>
+                ${markHtml('file', fi, viewed)}
                 <span class="name">${esc(name)}</span>
                 ${tag ? `<span class="tag">${tag}</span>` : ''}
                 <span class="stats"><span class="a">+${add}</span><span class="d">−${del}</span></span>
-                <span class="viewed-mark">${viewed ? '✓' : ''}</span>
+                ${f.status && f.status !== 'M' ? `<span class="status ${esc(f.status)}" title="${{ A: 'Added', D: 'Deleted', R: 'Renamed', C: 'Copied', T: 'Type changed' }[f.status] || ''}">${esc(f.status)}</span>` : ''}
             </div>`;
         }
         return html;
@@ -742,11 +770,12 @@ function renderFileTree() {
 /** An entry's text with its owner type shrinking first: `Reader.readInt: body modified` keeps the method. */
 function entryLabel(e) {
     const text = String(e.text);
-    if (e.kind === 'dependency') return esc(text);
+    const whole = `<span class="rest">${esc(text)}</span>`;
+    if (e.kind === 'dependency') return whole;
     const colon = text.indexOf(': ');
     const name = colon > 0 ? text.slice(0, colon) : text;
     const i = Math.max(name.lastIndexOf('.'), name.lastIndexOf('::'));
-    if (i <= 0) return esc(text);
+    if (i <= 0) return whole;
     const sep = name[i] === ':' ? '::' : '.';
     return `<span class="owner">${esc(name.slice(0, i))}${sep}</span><span class="rest">${esc(text.slice(i + sep.length))}</span>`;
 }
@@ -754,9 +783,15 @@ function entryLabel(e) {
 /** `Owner.method` with the owner shrinking first, so long class names don't hide the method. */
 function flowLabel(label) {
     const i = Math.max(label.lastIndexOf('.'), label.lastIndexOf('::'));
-    if (i <= 0) return esc(label);
+    if (i <= 0) return `<span class="flow-method">${esc(label)}</span>`;
     const sep = label[i] === ':' ? '::' : '.';
     return `<span class="flow-owner">${esc(label.slice(0, i))}${sep}</span><span class="flow-method">${esc(label.slice(i + sep.length))}</span>`;
+}
+
+/** The ring that shows and sets whether a file or section is viewed. */
+function markHtml(kind, i, on) {
+    const what = on ? 'Mark as not viewed' : 'Mark as viewed (v)';
+    return `<button class="mark" data-mark="${kind}:${i}" aria-pressed="${on}" title="${what}" aria-label="${what}"></button>`;
 }
 
 function renderGroupList() {
@@ -770,10 +805,11 @@ function renderGroupList() {
         const folded = g.mechanical || g.key.startsWith('flow:') || reviewed;
         html += `<div class="toc-group${reviewed ? ' reviewed' : ''}${folded ? ' collapsed' : ''}" data-gi="${gi}">
             <div class="toc-head" data-jump-group="${gi}" title="Go to this group">
-                <span class="chev" data-group-toggle title="Show entries">▼</span><span class="num">${gi + 1}</span>
+                ${markHtml('group', gi, reviewed)}
                 <span class="title${g.flow ? ' flow-title' : ''}"${g.flow ? ` style="padding-left:${Math.min(g.flow.depth, 6) * 10}px" title="${esc(g.label)} · ${esc(g.flow.file)}"` : ''}>${g.flow ? `<span class="flow-name">${g.flow.depth ? '<span class="flow-depth">└ </span>' : ''}${flowLabel(g.label)}</span><span class="flow-file">${esc(baseName(g.flow.file))}</span>` : `<span class="t">${richText(g.label, false)}</span>`}${g.note && !g.flow ? `<span class="note" title="${esc(g.note)}">${richText(g.note, false)}</span>` : ''}</span>
                 ${riskHtml(g.risk)}${g.origin === 'autonomous' ? originChip(g) : ''}
-                <span class="n" title="+${st.add} −${st.del} lines">${g.ids.length || hunks.length}</span>
+                ${(g.ids.length || hunks.length) > 1 ? `<span class="n" title="+${st.add} −${st.del} lines">${g.ids.length || hunks.length}</span>` : ''}
+                <span class="chev${entries ? '' : ' none'}" data-group-toggle title="Show entries">▼</span>
             </div>
             <div class="toc-body">${entries}</div>
         </div>`;
@@ -968,8 +1004,8 @@ function groupHeadHtml(g, gi) {
             : `<span class="reach" title="No changed test calls this, directly or through the changed files">untested</span>`;
     }
     return `<div class="section-head group-head" data-section-toggle>
-        <span class="chev">▼</span><span class="num">${gi + 1}.</span>${depth}<span class="title">${richText(g.label, false)}</span>
-        ${f ? `<span class="flow-file">${esc(shortPath(f.file))}</span>` : ''}${reach}
+        <span class="chev">▼</span><span class="num">${gi + 1}</span>${depth}<span class="title">${richText(g.label, false)}</span>
+        ${f ? `<span class="flow-file"${fileByPath.has(f.file) ? ` data-goto-file="${fileByPath.get(f.file)}"` : ''} title="${esc(f.file)}">${esc(shortPath(f.file))}</span>` : ''}${reach}
         ${riskHtml(g.risk)}${originChip(g)}${topicChip(g)}
         <span class="spacer"></span>${statsHtml(st)}
         <label class="viewed-toggle" title="Mark as viewed (v)"><input type="checkbox" data-group-reviewed="${gi}"${reviewed ? ' checked' : ''}><span>Viewed</span></label>
@@ -1122,8 +1158,9 @@ function expandRow(fi, from, to, delta) {
     </div>`;
 }
 
-function hunkChips(h, fi) {
-    const ids = h.manifest_refs || [];
+function hunkChips(h, fi, own) {
+    // The section is already named after this one.
+    const ids = (h.manifest_refs || []).filter(id => !own || E.get(id)?.kind !== 'logic' || E.get(id).short !== own);
     const chips = ids.slice(0, 4).map(id => {
         const e = E.get(id); if (!e) return '';
         return `<span class="hunk-chip k-${e.kind}" title="${esc(e.text)}">${KIND[e.kind].ic} ${esc(truncate(e.short || e.text, 40))}</span>`;
@@ -1139,13 +1176,16 @@ function renderHunk(fi, hi, withFile) {
     const oldCount = h.old_range.end ? h.old_range.end - h.old_range.start + 1 : 0;
     const newCount = h.new_range.end ? h.new_range.end - h.new_range.start + 1 : 0;
     const range = `@@ −${h.old_range.start},${oldCount} +${h.new_range.start},${newCount} @@`;
-    const fileLink = withFile ? `<span class="file-link" data-goto-file="${fi}" title="${esc(f.new_path)}">${esc(shortPath(f.new_path))}</span>` : '';
+    const flow = withFile ? groups[hunkGroup.get(key)]?.flow : null;
+    const sameFile = flow && flow.file === f.new_path;
+    const fileLink = withFile && !sameFile ? `<span class="file-link" data-goto-file="${fi}" title="${esc(f.new_path)}">${esc(shortPath(f.new_path))}</span>` : '';
     const testTag = h.test ? '<span class="tag test">test</span>' : '';
     // What the hunk touches leads; the raw @@ range is a quiet line reference.
     const onNew = newCount > 0;
     const [a, b] = onNew ? [h.new_range.start, h.new_range.end] : [h.old_range.start, h.old_range.end];
     const lines = `${onNew ? '' : 'old '}L${a}${b > a ? '–' + b : ''}`;
-    const head = `<div class="hunk-head">${fileLink}<span class="hunk-chips">${hunkChips(h, fi)}</span>${testTag}<span class="range" title="${range}">${lines}</span></div>`;
+    const chips = hunkChips(h, fi, sameFile ? flow.name || groups[hunkGroup.get(key)].label : '');
+    const head = `<div class="hunk-head${fileLink || chips || testTag ? '' : ' bare'}">${fileLink}<span class="hunk-chips">${chips}</span>${testTag}<span class="range" title="${range}">${lines}</span></div>`;
     const collapsed = h.noise && S.hideNoise && !S.expandedNoise.has(key);
     const body = collapsed
         ? `<div class="noise-row">${n} line${pl(n)} · ${NOISE_LABEL[h.noise] || h.noise} <button class="link-btn" data-show-noise="${key}">show</button></div>`
@@ -1153,28 +1193,33 @@ function renderHunk(fi, hi, withFile) {
     return `<div class="hunk${h.noise ? ' is-noise' : ''}" id="h-${fi}-${hi}" data-hunk="${key}">${head}${body}</div>`;
 }
 
-function rowNoise(c) {
-    if (!c.noise || !S.hideNoise) return ['', ''];
+/** The class and label for a quiet line. `run` carries the last label, so a run of lines is labeled once. */
+function rowNoise(c, run) {
+    if (!c.noise || !S.hideNoise) { run.at = ''; return ['', '']; }
     const blank = !(c.content_new ?? c.content_old ?? '').trim();
-    return [' noise', blank ? '' : `<span class="ntag">${NOISE_LABEL[c.noise] || ''}</span>`];
+    const at = c.kind + c.noise;
+    if (blank || run.at === at) return [' noise', ''];
+    run.at = at;
+    return [' noise', `<span class="ntag">${NOISE_LABEL[c.noise] || ''}</span>`];
 }
 
 function renderUnifiedRows(fi, h) {
     const lang = fileLang(fi);
     const items = collapseContext(h.changes);
+    const run = { at: '' };
     let html = '';
     for (let i = 0; i < items.length; i++) {
         const it = items[i];
         if (it.type === 'gap') { html += `<div class="expand" data-inline-expand>↕ ${it.count} unchanged line${pl(it.count)}</div>`; html += `<div class="hidden" data-inline-lines>${it.changes.map(c => ctxRow(fi, c, lang)).join('')}</div>`; continue; }
         const c = it.change;
-        if (c.kind === 'context') { html += ctxRow(fi, c, lang); continue; }
+        if (c.kind === 'context') { run.at = ''; html += ctxRow(fi, c, lang); continue; }
         if (c.kind === 'removed') {
             const next = items[i + 1]?.change;
             const pairable = next && next.kind === 'added' && isSinglePair(items, i);
-            const [ncls, ntag] = rowNoise(c);
+            const [ncls, ntag] = rowNoise(c, run);
             if (pairable) {
                 const wd = wordDiff(c.content_old || '', next.content_new || '');
-                const [ncls2, ntag2] = rowNoise(next);
+                const [ncls2, ntag2] = rowNoise(next, run);
                 html += row('del' + ncls, c.old_span?.start_line, '', '−', wordHtml(fi, 'old', c.old_span?.start_line, c.content_old, wd, 'del', lang), ntag, 'o' + c.old_span?.start_line);
                 html += row('add' + ncls2, '', next.new_span?.start_line, '+', wordHtml(fi, 'new', next.new_span?.start_line, next.content_new, wd, 'add', lang), ntag2, 'n' + next.new_span?.start_line);
                 i++;
@@ -1182,7 +1227,7 @@ function renderUnifiedRows(fi, h) {
                 html += row('del' + ncls, c.old_span?.start_line, '', '−', hl(fi, 'old', c.old_span?.start_line, c.content_old, lang), ntag, 'o' + c.old_span?.start_line);
             }
         } else if (c.kind === 'added') {
-            const [ncls, ntag] = rowNoise(c);
+            const [ncls, ntag] = rowNoise(c, run);
             html += row('add' + ncls, '', c.new_span?.start_line, '+', hl(fi, 'new', c.new_span?.start_line, c.content_new, lang), ntag, 'n' + c.new_span?.start_line);
         }
     }
@@ -2716,6 +2761,12 @@ function setupListeners() {
             return;
         }
         // Sidebar
+        const mk = t.closest('[data-mark]');
+        if (mk) {
+            const [kind, i] = mk.dataset.mark.split(':'), on = mk.getAttribute('aria-pressed') !== 'true';
+            kind === 'file' ? setViewed(+i, on) : setGroupReviewed(+i, on);
+            return;
+        }
         const fileRow = t.closest('.tree-file');
         if (fileRow) { jumpToFile(+fileRow.dataset.fi); markCurrentTreeRow(fileRow); return; }
         const dirRow = t.closest('[data-dir]');
