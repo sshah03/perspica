@@ -126,6 +126,7 @@ pub fn learn_model(provider: &dyn LlmProvider, chosen: Option<&str>) -> String {
 
 pub fn claude_models() -> Vec<ModelOption> {
     vec![
+        ModelOption::new("claude-opus-5-6", "Claude Opus 5.6", "Newest Opus. Anthropic keeps requests for 30 days"),
         ModelOption::new("claude-opus-5-5", "Claude Opus 5.5", "Strong grouping and grounded concerns (default)"),
         ModelOption::new("claude-sonnet-5-5", "Claude Sonnet 5.5", "Faster and cheaper; good for most diffs"),
         ModelOption::new("claude-haiku-5-5", "Claude Haiku 5.5", "Fastest and cheapest; a quick first pass"),
