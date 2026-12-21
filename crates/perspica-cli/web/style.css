@@ -7,8 +7,8 @@
     --text-0: #f0f1f4; --text-1: #cfd1d8; --text-2: #a1a4af; --text-3: #878a96;
     /* Blue marks the current item and the main actions. */
     --accent: #82aaff; --accent-fg: #0e1424; --accent-muted: #82aaff1f;
-    --diff-add-bg: #172a20; --diff-add-fg: #6bd086; --diff-add-word: #3aa65a5c; --diff-add-line: #1d3a29;
-    --diff-del-bg: #301b1e; --diff-del-fg: #f58a83; --diff-del-word: #e5534b5c; --diff-del-line: #472327;
+    --diff-add-bg: #1a2e24; --diff-add-fg: #6bd086; --diff-add-word: #225d31; --diff-add-line: #1f4228;
+    --diff-del-bg: #3d1f22; --diff-del-fg: #f58a83; --diff-del-word: #872b2d; --diff-del-line: #512225;
     --rename-fg: #7fc0ee; --sig-fg: #e0b45a; --dep-fg: #6bd086; --extract-fg: #d6a0ee; --dead-fg: #f58a83;
     --risk-high: #f58a83; --risk-med: #dfa748; --risk-low: #58c275;
     --warn-bg: #2b2517; --warn-border: #594920; --err-bg: #301b1e; --err-border: #6a3136;
@@ -35,8 +35,8 @@
     --border: #d9dbe2; --border-subtle: #e8e9ee;
     --text-0: #191b21; --text-1: #34373f; --text-2: #565a66; --text-3: #686c78;
     --accent: #2f5fd8; --accent-fg: #ffffff; --accent-muted: #2f5fd816;
-    --diff-add-bg: #e7f6ea; --diff-add-fg: #1b7437; --diff-add-word: #a9e3b8; --diff-add-line: #d3efd9;
-    --diff-del-bg: #fdeceb; --diff-del-fg: #b92f29; --diff-del-word: #f7c0bc; --diff-del-line: #fad9d7;
+    --diff-add-bg: #dff9e6; --diff-add-fg: #1b7437; --diff-add-word: #a4edb9; --diff-add-line: #c2f3d0;
+    --diff-del-bg: #ffeae9; --diff-del-fg: #b92f29; --diff-del-word: #ffc1be; --diff-del-line: #ffd8d6;
     --rename-fg: #1b6394; --sig-fg: #8a5d00; --dep-fg: #1b7437; --extract-fg: #8b3fae; --dead-fg: #b92f29;
     --risk-high: #b92f29; --risk-med: #8a5d00; --risk-low: #1b7437;
     --warn-bg: #fdf6e0; --warn-border: #e3cd8c; --err-bg: #fdeceb; --err-border: #efb0ac;
@@ -52,8 +52,8 @@
         --border: #d9dbe2; --border-subtle: #e8e9ee;
         --text-0: #191b21; --text-1: #34373f; --text-2: #565a66; --text-3: #686c78;
         --accent: #2f5fd8; --accent-fg: #ffffff; --accent-muted: #2f5fd816;
-        --diff-add-bg: #e7f6ea; --diff-add-fg: #1b7437; --diff-add-word: #a9e3b8; --diff-add-line: #d3efd9;
-        --diff-del-bg: #fdeceb; --diff-del-fg: #b92f29; --diff-del-word: #f7c0bc; --diff-del-line: #fad9d7;
+        --diff-add-bg: #dff9e6; --diff-add-fg: #1b7437; --diff-add-word: #a4edb9; --diff-add-line: #c2f3d0;
+        --diff-del-bg: #ffeae9; --diff-del-fg: #b92f29; --diff-del-word: #ffc1be; --diff-del-line: #ffd8d6;
         --rename-fg: #1b6394; --sig-fg: #8a5d00; --dep-fg: #1b7437; --extract-fg: #8b3fae; --dead-fg: #b92f29;
         --risk-high: #b92f29; --risk-med: #8a5d00; --risk-low: #1b7437;
         --warn-bg: #fdf6e0; --warn-border: #e3cd8c; --err-bg: #fdeceb; --err-border: #efb0ac;
