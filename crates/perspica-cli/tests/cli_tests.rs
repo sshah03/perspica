@@ -332,3 +332,56 @@ fn working_tree_review_includes_new_files() {
     paths.sort();
     assert_eq!(paths, vec!["a.py", "b.py"], "the new file is reviewed, the ignored one isn't");
 }
+
+/// Progress is kept after a new commit and on another port.
+#[test]
+fn progress_outlives_a_push_and_a_restart() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let dir = std::env::temp_dir().join(format!("perspica-progress-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let git = |args: &[&str]| {
+        let ok = Command::new("git").args(args).current_dir(&dir)
+            .env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .status().unwrap().success();
+        assert!(ok, "git {args:?}");
+    };
+    let commit = |body: &str, message: &str| {
+        std::fs::write(dir.join("a.py"), body).unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", message]);
+    };
+    // Start a server, send it one request, and return what it said.
+    let ask = |port: &str, method: &str, path: &str, body: &str| -> serde_json::Value {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_perspica"))
+            .args(["--branch", "base", "--web", "--no-open", "--no-sessions", "--port", port]).current_dir(&dir)
+            .env_remove("ANTHROPIC_API_KEY").env_remove("OPENAI_API_KEY").env("OLLAMA_HOST", "127.0.0.1:9")
+            .stderr(std::process::Stdio::piped()).spawn().unwrap();
+        let addr = BufReader::new(child.stderr.take().unwrap()).lines().map_while(Result::ok)
+            .find_map(|l| l.split("http://").nth(1).map(|r| r.split_whitespace().next().unwrap_or("").to_string())).expect("server address");
+        let mut s = std::net::TcpStream::connect(&addr).unwrap();
+        s.write_all(format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).unwrap();
+        let mut resp = String::new();
+        let _ = s.read_to_string(&mut resp);
+        let _ = child.kill();
+        let _ = child.wait();
+        serde_json::from_str(resp.split_once("\r\n\r\n").map_or("", |(_, b)| b)).unwrap_or_else(|e| panic!("{e}: {resp}"))
+    };
+    git(&["init", "-q", "-b", "base"]);
+    commit("def a():\n    return 1\n", "first");
+    git(&["checkout", "-q", "-b", "work"]);
+    commit("def a():\n    return 2\n", "Return two");
+    let v = ask("7983", "GET", "/api/diff", "");
+    assert_eq!(v["source"]["title"], "Return two", "one commit names the change");
+    assert!(v["progress"].is_null(), "nothing viewed yet");
+    ask("7983", "POST", "/api/progress", r#"{"progress":{"v":{"abc":1}}}"#);
+    // Uncommitted work changes the label, and a second commit changes the code. Neither starts over.
+    std::fs::write(dir.join("a.py"), "def a():\n    return 3\n").unwrap();
+    assert_eq!(ask("7987", "GET", "/api/diff", "")["progress"]["v"]["abc"], 1, "with uncommitted work");
+    commit("def a():\n    return 3\n", "Return three");
+    let v = ask("7987", "GET", "/api/diff", "");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(v["progress"]["v"]["abc"], 1, "after a commit, on another port");
+    assert!(v["source"]["title"].is_null(), "two commits have no single title");
+}

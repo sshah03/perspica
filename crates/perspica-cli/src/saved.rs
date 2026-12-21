@@ -64,18 +64,28 @@ fn input<'a>(multi: &'a MultiFileResult, sources: &'a [(String, String, String)]
 /// Identifies a diff by every file's paths and contents. Stable across runs (FNV-1a, not
 /// std's hasher). It leaves out the perspica version, so saved work outlives an upgrade.
 pub fn key(multi: &MultiFileResult) -> String {
+    fnv(multi.files.iter().flat_map(|f| [&f.old_path, &f.new_path, &f.old_source, &f.new_source]))
+}
+
+/// Identifies what's being reviewed (a pull request, a branch against its base), however its code changes.
+pub fn review_key(multi: &MultiFileResult) -> String {
+    let src = &multi.source;
+    // The label says when there are uncommitted changes. Committing them doesn't start a new review.
+    let label = src.label.trim_end_matches(" (with uncommitted)").to_string();
+    let mut parts = vec![src.repo.clone().unwrap_or_default(), label];
+    if parts[1].is_empty() {
+        parts.extend(multi.files.iter().map(|f| f.new_path.clone()));
+    }
+    fnv(parts.iter())
+}
+
+fn fnv<'a>(parts: impl Iterator<Item = &'a String>) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut feed = |bytes: &[u8]| {
-        for b in bytes.iter().chain(&[0xff]) {
+    for p in parts {
+        for b in p.as_bytes().iter().chain(&[0xff]) {
             h ^= *b as u64;
             h = h.wrapping_mul(0x0100_0000_01b3);
         }
-    };
-    for f in &multi.files {
-        feed(f.old_path.as_bytes());
-        feed(f.new_path.as_bytes());
-        feed(f.old_source.as_bytes());
-        feed(f.new_source.as_bytes());
     }
     format!("{h:016x}")
 }
@@ -137,6 +147,17 @@ pub fn load_decisions(key: &str) -> Option<decisions::Decisions> {
 pub fn save_decisions(key: &str, d: &decisions::Decisions) {
     if let Err(e) = write("decisions", key, d) {
         eprintln!("perspica: couldn't save the decisions ({e}); they will be lost on restart");
+    }
+}
+
+/// What's been viewed and checked in this review.
+pub fn load_progress(review: &str) -> Option<serde_json::Value> {
+    read("progress", review)
+}
+
+pub fn save_progress(review: &str, progress: &serde_json::Value) {
+    if let Err(e) = write("progress", review, progress) {
+        eprintln!("perspica: couldn't save your progress ({e})");
     }
 }
 

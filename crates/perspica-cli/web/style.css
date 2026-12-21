@@ -76,6 +76,9 @@ button { font: inherit; color: inherit; }
 .mark:hover { border-color: var(--risk-low); }
 .current > .mark { border-color: var(--accent); }
 .current > .mark::after { content: ''; position: absolute; left: 3px; right: 3px; top: calc(50% - 1px); height: 2px; border-radius: 1px; background: var(--accent); }
+/* Some of it viewed, from another view or before it changed. */
+.mark.part { background: linear-gradient(90deg, var(--risk-low) 50%, var(--page) 50%); border-color: var(--risk-low); }
+.current > .mark.part::after { display: none; }
 .viewed > .mark, .reviewed > .toc-head > .mark { border-color: var(--risk-low); background: var(--risk-low); }
 .viewed > .mark::after, .reviewed > .toc-head > .mark::after { content: ''; position: absolute; inset: -1.5px; height: auto; background: var(--page); border-radius: 0; -webkit-mask: var(--check) center / 14px no-repeat; mask: var(--check) center / 14px no-repeat; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -108,6 +111,9 @@ body.sidebar-collapsed .area-tabs { width: auto; min-width: 0; padding-right: 12
 .area-tab.active { color: var(--text-0); border-bottom-color: var(--accent); }
 .tab-count { display: inline-flex; align-items: center; justify-content: center; height: 17px; min-width: 20px; padding: 0 6px; border-radius: 999px; font-size: var(--font-size-xs); font-weight: 500; line-height: 17px; text-align: center; font-variant-numeric: tabular-nums; background: var(--bg-2); color: var(--text-2); }
 .tab-count:empty { display: none; }
+/* The sidebar has the count while it's open. */
+@media (min-width: 861px) { body:not(.sidebar-collapsed, .area-learn, .area-decisions) #review-progress { display: none; } }
+body.only-unviewed .section.viewed { display: none; }
 .tab-count.done { background: color-mix(in srgb, var(--risk-low) 16%, transparent); color: var(--risk-low); }
 /* While something is being written: the same pill, with a ring beside the count. */
 .tab-count.busy { display: inline-flex; gap: 5px; }

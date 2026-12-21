@@ -19,14 +19,11 @@ const S = {
     tab: 'outline',        // sidebar tab: 'outline' (maps the current review order) | 'changes' (flat index)
     overviewCollapsed: store.get('overviewCollapsed', false),
     onlyUnviewed: false,   // sidebar shows only what isn't marked viewed
-    viewed: {},            // path → signature (persisted per source)
-    groupsReviewed: {},    // group key → true (persisted per source)
+    progress: { v: {}, done: {}, checked: {} }, // what's been reviewed (see Progress), saved per review
     expandedNoise: new Set(), // "fi:hi" hunks the user opened despite hideNoise
     collapsedSections: new Set(),
     currentHunk: -1,
     running: false,
-    checked: {},
-    changedSinceViewed: {}, // path → true: marked viewed earlier, changed since (persisted per source)           // "check before merging" items marked done (persisted per source)
     checkOpen: false,
     askedOpen: false,
     area: 'review',        // 'review' (the diff) | 'learn' (concepts behind it) | 'decisions' (how it was decided)
@@ -109,23 +106,10 @@ async function init() {
         return;
     }
     const key = sourceKey();
-    S.viewed = store.get('viewed:' + key, {});
-    S.groupsReviewed = store.get('groups:' + key, {});
-    S.checked = store.get('checked:' + key, {});
-    S.changedSinceViewed = store.get('changed:' + key, {});
     S.quiz = store.get('quiz:' + key, {});
     mergeSavedQuiz(S.data.quiz_answers || []);
     derive();
-    // Drop "viewed" marks for files whose diff changed since they were marked.
-    for (const [path, sig] of Object.entries(S.viewed)) {
-        const fi = fileByPath.get(path);
-        if (fi === undefined || fileSignature(fi) !== sig) {
-            delete S.viewed[path];
-            if (fi !== undefined) S.changedSinceViewed[path] = true;
-        }
-    }
-    store.set('viewed:' + key, S.viewed);
-    store.set('changed:' + key, S.changedSinceViewed);
+    loadProgress();
     // A link or reload names the view and the change to show (see syncUrl).
     const hash = new URLSearchParams(location.hash.slice(1));
     if (['files', 'intent', 'flow'].includes(hash.get('view'))) { S.mode = hash.get('view'); buildGroups(); }
@@ -133,11 +117,7 @@ async function init() {
     if (!S.mode) { S.mode = hasLlmGroups() ? 'intent' : hasFlow() ? 'flow' : 'intent'; buildGroups(); }
     if (grouped() && !groups.length) { S.mode = 'files'; buildGroups(); }
 
-    // Large diffs: start with generated/binary files collapsed.
-    S.data.files.forEach((f, fi) => {
-        const r = S.data.results[fi];
-        if (f.binary || r.review.generated || S.viewed[f.new_path]) S.collapsedSections.add('f' + fi);
-    });
+    foldSections();
 
     renderHeader();
     renderOverview();
@@ -458,7 +438,8 @@ function hasLlmGroups() { return Array.isArray(S.data.intent_groups) && S.data.i
 function progress() {
     const bySection = !!(grouped() && groups.length);
     const total = bySection ? groups.length : S.data.files.length;
-    const done = bySection ? groups.filter(g => S.groupsReviewed[g.key]).length : S.data.files.filter(f => S.viewed[f.new_path]).length;
+    const kind = bySection ? 'g' : 'f';
+    const done = Array.from({ length: total }, (_, i) => isViewed(kind, i)).filter(Boolean).length;
     return { bySection, total, done };
 }
 
@@ -599,31 +580,31 @@ function checkItems() {
         const more = site && e.sites.length > 1 ? ` +${e.sites.length - 1} more` : '';
         const code = site ? site.text : e.code;
         const label = e.kind === 'broken' ? 'Stale reference' : e.kind === 'call_sites' ? 'Call not updated' : e.kind === 'swapped' ? 'Import source changed' : 'Now unused';
-        facts.push({ key: `e:${e.kind}:${e.text}`, ic: KIND[e.kind].ic, kind: e.kind, label, text: e.text, path, line, more, code, notInDiff: e.inDiff === false || site?.in_diff === false });
+        facts.push({ key: `e:${e.kind}:${path || ''}:${e.text}`, oldKey: `e:${e.kind}:${e.text}`, ic: KIND[e.kind].ic, kind: e.kind, label, text: e.text, path, line, more, code, notInDiff: e.inDiff === false || site?.in_diff === false });
     }
     (d.concerns || []).forEach(c => notes.push({ key: 'c:' + c, text: c }));
     return { facts, notes };
 }
 function checkCount() {
     const { facts, notes } = checkItems();
-    return [...facts, ...notes].filter(x => !S.checked[x.key]).length;
+    return [...facts, ...notes].filter(x => !S.progress.checked[x.key]).length;
 }
 
 function renderCheck() {
     const { facts, notes } = checkItems();
     const all = [...facts, ...notes];
-    const open = all.filter(x => !S.checked[x.key]).length;
+    const open = all.filter(x => !S.progress.checked[x.key]).length;
     const haveModel = hasLlmGroups();
     if (!all.length) {
         return `<div class="check-card empty"><div class="ov-label">Before merging</div>
             <div class="check-empty"><span class="ok-mark">✓</span> Nothing found: no stale references, missed call sites or unused code.${haveModel || S.static ? '' : ' Analyze… adds the model’s notes.'}</div></div>`;
     }
-    const byDone = (a, b) => (!!S.checked[a.key]) - (!!S.checked[b.key]);
-    const box = (x) => `<input type="checkbox" data-check="${esc(x.key)}"${S.checked[x.key] ? ' checked' : ''} title="Mark as checked" aria-label="Mark as checked">`;
-    const factRow = (x) => `<div class="check-row${S.checked[x.key] ? ' done' : ''}">${box(x)}
+    const byDone = (a, b) => (!!S.progress.checked[a.key]) - (!!S.progress.checked[b.key]);
+    const box = (x) => `<input type="checkbox" data-check="${esc(x.key)}"${S.progress.checked[x.key] ? ' checked' : ''} title="Mark as checked" aria-label="Mark as checked">`;
+    const factRow = (x) => `<div class="check-row${S.progress.checked[x.key] ? ' done' : ''}">${box(x)}
         <div class="check-body"><div class="check-text"><span class="ic k-${x.kind}">${x.ic}</span>${richText(x.text)}</div>
             <div class="check-where">${locLink(x.path, x.line)}${x.more}${x.notInDiff ? ' · not in this diff' : ''}</div></div></div>`;
-    const noteRow = (x) => `<div class="check-row note${S.checked[x.key] ? ' done' : ''}">${box(x)}<div class="check-body"><div class="check-text">${richText(x.text)}</div></div></div>`;
+    const noteRow = (x) => `<div class="check-row note${S.progress.checked[x.key] ? ' done' : ''}">${box(x)}<div class="check-body"><div class="check-text">${richText(x.text)}</div></div></div>`;
     const breaks = facts.filter(x => x.kind === 'broken' || x.kind === 'call_sites').sort(byDone);
     const behavior = facts.filter(x => x.kind === 'swapped').sort(byDone);
     const cleanup = facts.filter(x => x.kind === 'dead_code').sort(byDone);
@@ -642,14 +623,14 @@ function renderCheck() {
 }
 
 function setChecked(key, on, input) {
-    if (on) S.checked[key] = true; else delete S.checked[key];
-    store.set('checked:' + sourceKey(), S.checked);
+    if (on) S.progress.checked[key] = true; else delete S.progress.checked[key];
+    saveProgress();
     const row = input?.closest('.check-row'), card = row?.closest('.check-card');
     if (!row) { renderOverview(); return; }
     // Update in place; re-sort once the pointer leaves, so rows don't move under it.
     row.classList.toggle('done', on);
     const { facts, notes } = checkItems();
-    const open = [...facts, ...notes].filter(x => !S.checked[x.key]).length;
+    const open = [...facts, ...notes].filter(x => !S.progress.checked[x.key]).length;
     const label = card.querySelector('.ov-label .muted');
     if (label) label.textContent = `· ${open ? `${open} open` : 'all checked'}`;
     const quick = document.querySelector('#overview .quick-open');
@@ -675,7 +656,6 @@ function renderSidebar() {
     if (S.area === 'decisions') { el.innerHTML = renderTopicList(); return; }
     document.querySelectorAll('.sidebar-tab').forEach(b => {
         b.classList.toggle('active', b.dataset.tab === S.tab);
-        if (b.dataset.tab === 'changes') b.innerHTML = `Changes<span class="count">${changeListCount()}</span>`;
     });
     const shows = sidebarShows();
     el.classList.toggle('path', shows === 'groups');
@@ -752,10 +732,10 @@ function renderFileTree() {
             const { add, del } = fileCounts(fi);
             const allMech = r.review.changed_lines > 0 && r.review.mechanical_lines === r.review.changed_lines;
             const tag = f.binary ? 'binary' : r.review.generated ? 'generated' : allMech ? 'noise' : !r.review.parsed ? 'plain' : '';
-            const viewed = !!S.viewed[f.new_path];
+            const viewed = viewState('f', fi) === 'on';
             const pad = 8 + depth * 14 + 12;
             html += `<div class="tree-row tree-file${viewed ? ' viewed' : ''}" data-fi="${fi}" style="padding-left:${pad}px" data-filter="${esc(f.new_path.toLowerCase())}" title="${esc(f.new_path)}">
-                ${markHtml('file', fi, viewed)}
+                ${markHtml('f', fi)}
                 <span class="name">${esc(name)}</span>
                 ${tag ? `<span class="tag">${tag}</span>` : ''}
                 <span class="stats"><span class="a">+${add}</span><span class="d">−${del}</span></span>
@@ -789,15 +769,16 @@ function flowLabel(label) {
 }
 
 /** The ring that shows and sets whether a file or section is viewed. */
-function markHtml(kind, i, on) {
-    const what = on ? 'Mark as not viewed' : 'Mark as viewed (v)';
-    return `<button class="mark" data-mark="${kind}:${i}" aria-pressed="${on}" title="${what}" aria-label="${what}"></button>`;
+function markHtml(kind, i) {
+    const state = viewState(kind, i), on = state === 'on';
+    const what = on ? 'Mark as not viewed' : state === 'part' ? 'Partly viewed. Mark the rest as viewed (v)' : 'Mark as viewed (v)';
+    return `<button class="mark${state === 'part' ? ' part' : ''}" data-mark="${kind}:${i}" aria-pressed="${on}" title="${what}" aria-label="${what}"></button>`;
 }
 
 function renderGroupList() {
     let html = '';
     groups.forEach((g, gi) => {
-        const reviewed = !!S.groupsReviewed[g.key];
+        const reviewed = isViewed('g', gi);
         const hunks = groupHunks(gi);
         const st = lineStats(hunks);
         const entries = renderGroupEntries(g);
@@ -805,7 +786,7 @@ function renderGroupList() {
         const folded = g.mechanical || g.key.startsWith('flow:') || reviewed;
         html += `<div class="toc-group${reviewed ? ' reviewed' : ''}${folded ? ' collapsed' : ''}" data-gi="${gi}">
             <div class="toc-head" data-jump-group="${gi}" title="Go to this group">
-                ${markHtml('group', gi, reviewed)}
+                ${markHtml('g', gi)}
                 <span class="title${g.flow ? ' flow-title' : ''}"${g.flow ? ` style="padding-left:${Math.min(g.flow.depth, 6) * 10}px" title="${esc(g.label)} · ${esc(g.flow.file)}"` : ''}>${g.flow ? `<span class="flow-name">${g.flow.depth ? '<span class="flow-depth">└ </span>' : ''}${flowLabel(g.label)}</span><span class="flow-file">${esc(baseName(g.flow.file))}</span>` : `<span class="t">${richText(g.label, false)}</span>`}${g.note && !g.flow ? `<span class="note" title="${esc(g.note)}">${richText(g.note, false)}</span>` : ''}</span>
                 ${riskHtml(g.risk)}${g.origin === 'autonomous' ? originChip(g) : ''}
                 ${(g.ids.length || hunks.length) > 1 ? `<span class="n" title="+${st.add} −${st.del} lines">${g.ids.length || hunks.length}</span>` : ''}
@@ -849,11 +830,6 @@ function unclassifiedFiles() {
         }
     });
     return out;
-}
-
-function changeListCount() {
-    const u = unclassifiedFiles();
-    return E.size + Object.values(u).reduce((n, fs) => n + fs.length, 0);
 }
 
 function renderChangeList() {
@@ -960,7 +936,7 @@ function renderMain(keepScroll) {
 
 function sectionShell(key, head, intro) {
     const collapsed = S.collapsedSections.has(key);
-    return `<section class="section${collapsed ? ' collapsed' : ''}${key[0] === 'f' && S.viewed[S.data.files[+key.slice(1)].new_path] ? ' viewed' : ''}" id="s-${key}" data-key="${key}">
+    return `<section class="section${collapsed ? ' collapsed' : ''}${isViewed(key[0], +key.slice(1)) ? ' viewed' : ''}" id="s-${key}" data-key="${key}">
         ${head}<div class="section-body" data-pending="1">${intro}<div class="placeholder">…</div></div></section>`;
 }
 
@@ -978,8 +954,8 @@ function fileHeadHtml(fi) {
     else if (!r.review.parsed && f.language === 'Unknown') tags.push('<span class="tag" title="Not semantically analyzed">plain diff</span>');
     if (!r.review.generated && r.review.changed_lines && r.review.mechanical_lines === r.review.changed_lines) tags.push('<span class="tag mech">mechanical only</span>');
     else if (r.review.mechanical_lines) tags.push(`<span class="tag mech" title="Lines that are formatting, comments, renames or moves">${r.review.mechanical_lines} mechanical</span>`);
-    const viewed = !!S.viewed[f.new_path];
-    if (!viewed && S.changedSinceViewed[f.new_path]) tags.unshift('<span class="tag changed" title="You marked this file viewed; it has changed since">changed since viewed</span>');
+    const viewed = isViewed('f', fi);
+    if (changedSince('f', fi)) tags.unshift(CHANGED_TAG);
     return `<div class="section-head" data-section-toggle>
         <span class="chev">▼</span>
         <span class="path"><span class="dir">${esc(dir)}</span>${esc(f.new_path.slice(slash + 1))}</span>
@@ -988,12 +964,12 @@ function fileHeadHtml(fi) {
         ${tags.join('')}
         <span class="spacer"></span>
         <span class="stats"><span class="a">+${add}</span><span class="d">−${del}</span></span>
-        <label class="viewed-toggle" title="Mark as viewed (v)"><input type="checkbox" data-viewed="${fi}"${viewed ? ' checked' : ''}><span>Viewed</span></label>
+        <label class="viewed-toggle" title="Mark as viewed (v)"><input type="checkbox" data-viewed="f${fi}"${viewed ? ' checked' : ''}><span>Viewed</span></label>
     </div>`;
 }
 
 function groupHeadHtml(g, gi) {
-    const reviewed = !!S.groupsReviewed[g.key];
+    const reviewed = isViewed('g', gi);
     const st = lineStats(groupHunks(gi));
     const f = g.flow;
     const depth = f ? `<span class="flow-depth">${'  '.repeat(Math.min(f.depth, 8))}${f.depth ? '└ ' : ''}</span>` : '';
@@ -1006,9 +982,9 @@ function groupHeadHtml(g, gi) {
     return `<div class="section-head group-head" data-section-toggle>
         <span class="chev">▼</span><span class="num">${gi + 1}</span>${depth}<span class="title">${richText(g.label, false)}</span>
         ${f ? `<span class="flow-file"${fileByPath.has(f.file) ? ` data-goto-file="${fileByPath.get(f.file)}"` : ''} title="${esc(f.file)}">${esc(shortPath(f.file))}</span>` : ''}${reach}
-        ${riskHtml(g.risk)}${originChip(g)}${topicChip(g)}
+        ${changedSince('g', gi) ? CHANGED_TAG : ''}${riskHtml(g.risk)}${originChip(g)}${topicChip(g)}
         <span class="spacer"></span>${statsHtml(st)}
-        <label class="viewed-toggle" title="Mark as viewed (v)"><input type="checkbox" data-group-reviewed="${gi}"${reviewed ? ' checked' : ''}><span>Viewed</span></label>
+        <label class="viewed-toggle" title="Mark as viewed (v)"><input type="checkbox" data-viewed="g${gi}"${reviewed ? ' checked' : ''}><span>Viewed</span></label>
     </div>`;
 }
 
@@ -1383,8 +1359,9 @@ function updateNavCounter() {
     const list = navigable();
     const cur = list.indexOf(order[S.currentHunk]);
     document.getElementById('nav-counter').textContent = list.length
-        ? `${cur >= 0 ? `Change ${cur + 1} of ${list.length}` : `${list.length} change${pl(list.length)}`}${S.hideNoise && list.length < order.length ? ` · ${order.length - list.length} mechanical hidden` : ''}`
+        ? `${cur >= 0 ? `Change ${cur + 1} of ${list.length}` : `${list.length} change${pl(list.length)}`}`
         : (order.length ? `${order.length} mechanical change${pl(order.length)} hidden` : 'No changes');
+    document.getElementById('nav-counter').title = list.length < order.length ? `${order.length - list.length} mechanical changes are folded (m shows them)` : '';
     const k = order[S.currentHunk];
     document.getElementById('nav-location').textContent = k ? S.data.files[+k.split(':')[0]].new_path : '';
     markCurrent();
@@ -1504,7 +1481,103 @@ function jumpSection(dir) {
     target?.scrollIntoView({ block: 'start', behavior: scrollBehavior() });
 }
 
-// --- Reviewed state ---
+// --- Progress ---
+// Kept per change, by what the change says. A file or a section is viewed when all its changes are. So every
+// view agrees, a change that's edited needs another look by itself, and one that only moved down doesn't.
+let sigs = new Map(); // "fi:hi" → the change's signature
+
+function hashText(str) {
+    let a = 0xdeadbeef, b = 0x41c6ce57;
+    for (let i = 0; i < str.length; i++) {
+        const c = str.charCodeAt(i);
+        a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677);
+    }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
+
+function signChanges() {
+    sigs = new Map();
+    const seen = new Map();
+    S.data.results.forEach((r, fi) => r.hunks.forEach((h, hi) => {
+        const lines = h.changes.filter(c => c.kind === 'added' || c.kind === 'removed').map(c => c.kind[0] + (c.content_new ?? c.content_old ?? ''));
+        const base = hashText(S.data.files[fi].new_path + '\n' + lines.join('\n'));
+        // The same edit twice in a file is two changes.
+        const n = seen.get(base) || 0;
+        seen.set(base, n + 1);
+        sigs.set(fi + ':' + hi, n ? `${base}.${n}` : base);
+    }));
+}
+
+/** The signatures a file ('f') or section ('g') stands for. One without changes to show gets its own. */
+function unitSigs(kind, i) {
+    if (kind === 'f') {
+        const f = S.data.files[i], n = S.data.results[i].hunks.length;
+        return n ? Array.from({ length: n }, (_, hi) => sigs.get(i + ':' + hi)) : [hashText(['file', f.old_path, f.new_path, f.status, f.old_source, f.new_source].join('\n'))];
+    }
+    let hs = groupHunks(i);
+    // Its lines are shown in another section, so viewing them there counts here.
+    if (!hs.length) hs = [...new Map(groups[i].ids.flatMap(id => entryHunks.get(id) || []).map(h => [h.fi + ':' + h.hi, h])).values()];
+    return hs.length ? hs.map(({ fi, hi }) => sigs.get(fi + ':' + hi)) : [hashText(['section', groups[i].key, ...groups[i].ids.map(id => E.get(id)?.text)].join('\n'))];
+}
+const unitKey = (kind, i) => kind === 'f' ? 'f:' + S.data.files[i].new_path : 'g:' + groups[i].key;
+
+/** 'on' (all viewed), 'part' or ''. */
+function viewState(kind, i) {
+    const all = unitSigs(kind, i), n = all.filter(x => S.progress.v[x]).length;
+    return n === all.length ? 'on' : n ? 'part' : '';
+}
+function isViewed(kind, i) { return viewState(kind, i) === 'on'; }
+
+const CHANGED_TAG = '<span class="tag changed" title="You had viewed all of this. Some of it is new or changed since">changed since viewed</span>';
+/** It was fully viewed before and has changed since. */
+function changedSince(kind, i) { return !!S.progress.done[unitKey(kind, i)] && !isViewed(kind, i); }
+
+/** The repository and what's being compared, so the key stays the same when the code changes. */
+function reviewKey() {
+    const src = S.data.source || {};
+    return [src.repo || '', (src.label || '').replace(/ \(with uncommitted\)$/, '') || S.data.files.map(f => f.new_path).join(',').slice(0, 400)].join('|');
+}
+
+function loadProgress() {
+    signChanges();
+    const saved = S.data.progress || store.get('progress:' + reviewKey(), null);
+    S.progress = { v: {}, done: {}, checked: {}, ...saved };
+    if (saved) return;
+    // Marks from before 0.7, kept per file with the file list as the key.
+    const old = sourceKey(), viewed = store.get('viewed:' + old, {}), checked = store.get('checked:' + old, {});
+    S.data.files.forEach((f, fi) => { if (viewed[f.new_path] && viewed[f.new_path] === fileSignature(fi)) unitSigs('f', fi).forEach(x => { S.progress.v[x] = 1; }); });
+    const { facts, notes } = checkItems();
+    for (const x of [...facts, ...notes]) if (checked[x.oldKey || x.key]) S.progress.checked[x.key] = true;
+}
+
+let progressTimer = 0;
+function saveProgress() {
+    // Remember what's complete, to say when it has changed later.
+    S.data.files.forEach((_, i) => { if (isViewed('f', i)) S.progress.done[unitKey('f', i)] = 1; });
+    if (grouped()) groups.forEach((_, i) => { if (isViewed('g', i)) S.progress.done[unitKey('g', i)] = 1; });
+    store.set('progress:' + reviewKey(), S.progress);
+    if (S.static) return;
+    // The server keeps it too, since browser storage is separate for each port.
+    clearTimeout(progressTimer);
+    progressTimer = setTimeout(sendProgress, 300);
+}
+function sendProgress() {
+    clearTimeout(progressTimer);
+    progressTimer = 0;
+    fetch('/api/progress', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ progress: S.progress }), keepalive: true }).catch(() => {});
+}
+window.addEventListener('pagehide', () => { if (progressTimer) sendProgress(); });
+
+/** Fold what's viewed, and generated or binary files. */
+function foldSections() {
+    S.collapsedSections = new Set();
+    S.data.files.forEach((f, fi) => { if (f.binary || S.data.results[fi].review.generated || isViewed('f', fi)) S.collapsedSections.add('f' + fi); });
+    groups.forEach((_, gi) => { if (isViewed('g', gi)) S.collapsedSections.add('g' + gi); });
+}
+
+/** How marks were checked before 0.7. */
 function fileSignature(fi) {
     let h = 0;
     for (const hunk of S.data.results[fi].hunks) for (const c of hunk.changes) {
@@ -1514,39 +1587,47 @@ function fileSignature(fi) {
     return String(h);
 }
 
-function setViewed(fi, on) {
-    const f = S.data.files[fi];
-    if (on) S.viewed[f.new_path] = fileSignature(fi); else delete S.viewed[f.new_path];
-    store.set('viewed:' + sourceKey(), S.viewed);
-    if (on && S.changedSinceViewed[f.new_path]) {
-        delete S.changedSinceViewed[f.new_path];
-        store.set('changed:' + sourceKey(), S.changedSinceViewed);
-        const head = document.querySelector(`#s-f${fi} .tag.changed`);
-        head?.remove();
+/** Mark a file ('f') or a section ('g') as viewed, or not. */
+function setViewed(kind, i, on) {
+    for (const x of unitSigs(kind, i)) { if (on) S.progress.v[x] = 1; else delete S.progress.v[x]; }
+    if (!on) {
+        // Taking a mark back isn't the code changing.
+        delete S.progress.done[unitKey(kind, i)];
+        if (kind === 'g') for (const { fi } of groupHunks(i)) delete S.progress.done[unitKey('f', fi)];
+        else for (const k of Object.keys(S.progress.done)) if (k[0] === 'g') delete S.progress.done[k];
     }
-    const section = document.getElementById('s-f' + fi);
+    saveProgress();
+    const key = kind + i, section = document.getElementById('s-' + key);
+    on ? S.collapsedSections.add(key) : S.collapsedSections.delete(key);
     if (section) {
         section.classList.toggle('viewed', on);
         section.classList.toggle('collapsed', on);
-        on ? S.collapsedSections.add('f' + fi) : S.collapsedSections.delete('f' + fi);
-        const cb = section.querySelector('[data-viewed]'); if (cb) cb.checked = on;
+        if (on) section.querySelector('.section-head .tag.changed')?.remove();
+        else renderSectionBody(section);
+        const cb = section.querySelector('[data-viewed]');
+        if (cb) cb.checked = on;
         if (on && section.getBoundingClientRect().top < 0) section.scrollIntoView({ block: 'start' });
     }
+    syncSections();
     renderProgress();
-    if (sidebarShows() === 'files') renderSidebar();
+    if (sidebarShows() !== 'changes') renderSidebar();
 }
 
-function setGroupReviewed(gi, on) {
-    const g = groups[gi];
-    if (on) S.groupsReviewed[g.key] = true; else delete S.groupsReviewed[g.key];
-    store.set('groups:' + sourceKey(), S.groupsReviewed);
-    const section = document.getElementById('s-g' + gi);
-    if (section) {
-        section.classList.toggle('collapsed', on); on ? S.collapsedSections.add('g' + gi) : S.collapsedSections.delete('g' + gi);
-        const cb = section.querySelector('[data-group-reviewed]'); if (cb) cb.checked = on;
-    }
-    renderProgress();
-    if (sidebarShows() === 'groups') renderSidebar();
+/** Sections can share a change, so marking one can finish another. */
+function syncSections() {
+    document.querySelectorAll('#diff-scroll > .section').forEach(s => {
+        const key = s.dataset.key;
+        if (!key) return;
+        const on = isViewed(key[0], +key.slice(1));
+        if (s.classList.contains('viewed') === on) return;
+        s.classList.toggle('viewed', on);
+        s.classList.toggle('collapsed', on);
+        on ? S.collapsedSections.add(key) : S.collapsedSections.delete(key);
+        const cb = s.querySelector('[data-viewed]');
+        if (cb) cb.checked = on;
+        if (on) s.querySelector('.section-head .tag.changed')?.remove();
+        else renderSectionBody(s);
+    });
 }
 
 /** The section being read: the current change's, else the one at the top of the screen. */
@@ -1562,7 +1643,7 @@ function currentGroupIdx() {
 function jumpToGroup(gi, instant = false) {
     const section = document.getElementById('s-g' + gi);
     if (!section) return;
-    if (section.classList.contains('collapsed') && !S.groupsReviewed[groups[gi].key]) {
+    if (section.classList.contains('collapsed') && !isViewed('g', gi)) {
         section.classList.remove('collapsed'); S.collapsedSections.delete('g' + gi);
     }
     renderAbove(section);
@@ -1728,6 +1809,7 @@ async function runAnalysis({ model, depth, full }) {
         S.data.llm_saved_at = null;
         S.mode = 'intent'; store.set('mode', 'intent'); store.set('lastGrouped', 'intent');
         derive();
+        foldSections();
         renderHeader(); renderOverview(); renderSidebar(); renderMain();
         toast(`Grouped by intent with ${modelLabel(result.model)} in ${result.seconds}s${depth === 'thorough' ? ` (${result.tool_calls_made} lookups)` : ''}.`, 'ok');
     } catch (e) {
@@ -2594,7 +2676,7 @@ function setMode(mode) {
     if (mode === 'intent' && !groups.length) { S.mode = prev; buildGroups(); toast('Nothing to group.'); return; }
     store.set('mode', mode);
     if (mode !== 'files') store.set('lastGrouped', mode);
-    S.collapsedSections = new Set([...S.collapsedSections].filter(k => k[0] === 'f'));
+    foldSections();
     renderSidebar();
     S.currentHunk = -1;
     renderHeader(); renderOverview(); renderMain();
@@ -2670,6 +2752,7 @@ function setupListeners() {
     document.getElementById('next-change').addEventListener('click', () => navigateChange(1));
     document.getElementById('unviewed-toggle').addEventListener('click', e => {
         S.onlyUnviewed = !S.onlyUnviewed;
+        document.body.classList.toggle('only-unviewed', S.onlyUnviewed);
         e.currentTarget.setAttribute('aria-pressed', String(S.onlyUnviewed));
         applyFilter(document.getElementById('toc-filter').value);
     });
@@ -2764,7 +2847,7 @@ function setupListeners() {
         const mk = t.closest('[data-mark]');
         if (mk) {
             const [kind, i] = mk.dataset.mark.split(':'), on = mk.getAttribute('aria-pressed') !== 'true';
-            kind === 'file' ? setViewed(+i, on) : setGroupReviewed(+i, on);
+            setViewed(kind, +i, on);
             return;
         }
         const fileRow = t.closest('.tree-file');
@@ -2788,11 +2871,9 @@ function setupListeners() {
     });
     document.addEventListener('change', e => {
         const v = e.target.closest('[data-viewed]');
-        if (v) { setViewed(+v.dataset.viewed, v.checked); return; }
+        if (v) { setViewed(v.dataset.viewed[0], +v.dataset.viewed.slice(1), v.checked); return; }
         const ck = e.target.closest('[data-check]');
         if (ck) { setChecked(ck.dataset.check, ck.checked, ck); return; }
-        const g = e.target.closest('[data-group-reviewed]');
-        if (g) setGroupReviewed(+g.dataset.groupReviewed, g.checked);
     });
     document.addEventListener('keydown', e => {
         if (e.key === 'Enter' && e.target.matches('.expand[data-expand]')) { expandGap(e.target); return; }
@@ -2841,23 +2922,23 @@ function setupListeners() {
                 if (grouped() && groups.length) {
                     const gi = currentGroupIdx();
                     if (gi < 0) return;
-                    const on = !S.groupsReviewed[groups[gi].key];
-                    setGroupReviewed(gi, on);
+                    const on = !isViewed('g', gi);
+                    setViewed('g', gi, on);
                     if (!on) return;
-                    const next = groups.findIndex((g, i) => i > gi && !S.groupsReviewed[g.key]);
-                    const any = next >= 0 ? next : groups.findIndex(g => !S.groupsReviewed[g.key]);
+                    const next = groups.findIndex((_, i) => i > gi && !isViewed('g', i));
+                    const any = next >= 0 ? next : groups.findIndex((_, i) => !isViewed('g', i));
                     if (any >= 0) jumpToGroup(any, true); else toast('All sections viewed.');
                     return;
                 }
                 const fi = currentFileIdx();
                 if (fi < 0) return;
-                const on = !S.viewed[S.data.files[fi].new_path];
-                setViewed(fi, on);
+                const on = !isViewed('f', fi);
+                setViewed('f', fi, on);
                 // Marking viewed moves on to the next unviewed file (Gerrit's "reviewed, next").
                 if (on && S.mode === 'files') {
-                    const ord = fileOrder();
-                    const next = ord.slice(ord.indexOf(fi) + 1).find(i => !S.viewed[S.data.files[i].new_path]) ?? -1;
-                    if (next >= 0) jumpToFile(next);
+                    const ord = fileOrder(), rest = ord.slice(ord.indexOf(fi) + 1).concat(ord);
+                    const next = rest.find(i => !isViewed('f', i));
+                    if (next !== undefined) jumpToFile(next); else toast('All files viewed.');
                 }
             },
             '/': () => { if (isMobile()) document.body.classList.add('sidebar-open'); document.getElementById('toc-filter').focus(); },

@@ -14,6 +14,9 @@ struct AppState {
     deep_lock: Mutex<()>,
     /// Identifies this diff for saved analyses.
     key: String,
+    /// Identifies what's being reviewed, whatever its code is now, for saved progress.
+    review: String,
+    progress_lock: Mutex<()>,
     /// Learn jobs running now ("outline", or a concept id while its lesson is written), and what each is
     /// doing: "writing", or "checking" while the lesson is checked against the code.
     learn_busy: std::sync::Mutex<HashMap<String, &'static str>>,
@@ -25,7 +28,8 @@ struct AppState {
 }
 
 pub async fn serve(result: MultiFileResult, port: u16, provider: Option<Box<dyn llm::LlmProvider>>, detect: llm::Detect, open_browser: bool, key: String, share: Option<github::Share>) {
-    let state = Arc::new(AppState { result: RwLock::new(result), provider: RwLock::new(provider), detect, deep_lock: Mutex::new(()), key, learn_busy: Default::default(), decisions_busy: Default::default(), share, pr: Mutex::new(None) });
+    let review = crate::saved::review_key(&result);
+    let state = Arc::new(AppState { review, progress_lock: Mutex::new(()), result: RwLock::new(result), provider: RwLock::new(provider), detect, deep_lock: Mutex::new(()), key, learn_busy: Default::default(), decisions_busy: Default::default(), share, pr: Mutex::new(None) });
 
     // Use the requested port, or the next free one.
     let mut listener = None;
@@ -63,6 +67,7 @@ pub async fn serve(result: MultiFileResult, port: u16, provider: Option<Box<dyn 
         .route("/api/learn/layout", post(learn_layout_handler))
         .route("/api/decisions", post(decisions_handler))
         .route("/api/quiz", post(quiz_handler))
+        .route("/api/progress", post(progress_handler))
         .route("/api/pr", post(pr_handler))
         .route("/api/pr/preview", post(pr_preview_handler))
         .route("/api/pr/post", post(pr_post_handler))
@@ -173,6 +178,8 @@ async fn api_handler(State(state): State<Arc<AppState>>) -> Json<serde_json::Val
     v["capabilities"] = capabilities(&state).await;
     // Answers given elsewhere, like in `perspica learn`, so the viewer can show them.
     let key = state.key.clone();
+    let review = state.review.clone();
+    v["progress"] = tokio::task::spawn_blocking(move || crate::saved::load_progress(&review)).await.ok().flatten().unwrap_or_default();
     v["quiz_answers"] = serde_json::to_value(tokio::task::spawn_blocking(move || crate::saved::load_quiz(&key)).await.unwrap_or_default()).unwrap_or_default();
     Json(v)
 }
@@ -630,6 +637,20 @@ struct QuizRequest {
 async fn quiz_handler(State(state): State<Arc<AppState>>, Json(req): Json<QuizRequest>) -> Json<serde_json::Value> {
     let key = state.key.clone();
     let _ = tokio::task::spawn_blocking(move || crate::saved::add_quiz(&key, &req.answers)).await;
+    Json(serde_json::json!({ "ok": true }))
+}
+
+#[derive(Deserialize)]
+struct ProgressRequest {
+    progress: serde_json::Value,
+}
+
+/// What the viewer has marked as viewed and checked, so another port or browser starts where this one stopped.
+async fn progress_handler(State(state): State<Arc<AppState>>, Json(req): Json<ProgressRequest>) -> Json<serde_json::Value> {
+    let review = state.review.clone();
+    // One write at a time, in the order they came.
+    let _one = state.progress_lock.lock().await;
+    let _ = tokio::task::spawn_blocking(move || crate::saved::save_progress(&review, &req.progress)).await;
     Json(serde_json::json!({ "ok": true }))
 }
 
