@@ -124,6 +124,9 @@ pub struct Stamp {
     pub changed_lines: usize,
     pub mechanical_lines: usize,
     pub test_lines: usize,
+    /// The entry point to read first, and how many changed functions it leads to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<(Span, usize)>,
     /// Files whose changes are all mechanical (formatting, renames, moves) or generated.
     pub skim: Vec<String>,
     /// Files with diffs too big for GitHub to show by default. Links to their lines open the file instead.
@@ -337,6 +340,7 @@ pub fn stamp(multi: &MultiFileResult, settings: &PostSettings, score: Score, sha
         changed_lines: multi.results.iter().map(|r| r.review.changed_lines).sum(),
         mechanical_lines: multi.results.iter().map(|r| r.review.mechanical_lines).sum(),
         test_lines: multi.results.iter().map(|r| r.review.test_lines).sum(),
+        start: crate::start::entry(multi).and_then(|e| Some((Span { name: e.name.to_string(), path: e.file.to_string(), start: e.line?, end: e.line?, old: false }, e.leads))),
         skim: multi.files.iter().zip(&multi.results)
             .filter(|(_, r)| r.review.changed_lines > 0 && (r.review.generated || r.review.mechanical_lines >= r.review.changed_lines))
             .map(|(f, _)| f.new_path.clone()).collect(),
@@ -465,6 +469,15 @@ impl Stamp {
             Some((repo, _)) => format!("[{path}:{line}]({repo}/blob/{}/{path}#L{line})", self.sha),
             None => format!("`{path}:{line}`"),
         }
+    }
+
+    /// The entry point to read first. Left out with groups, since those are numbered in reading order.
+    fn start_line(&self) -> Option<String> {
+        if !self.groups.is_empty() { return None; }
+        let (s, leads) = self.start.as_ref()?;
+        let l = self.link(s);
+        let name = match l.split_once("](") { Some((_, url)) => format!("[`{}`]({url}", s.name), None => format!("`{}` in {l}", s.name) };
+        Some(format!("**Start with** {name}. {}", crate::start::leads_to(*leads)).trim_end().to_string())
     }
 
     /// Code names in `text` linked to the changes they name.
@@ -620,6 +633,9 @@ fn render(s: &Stamp, graded: bool) -> String {
     let mut out = vec![MARK.to_string(), format!("**perspica** · {}", s.headline())];
     if let Some(sum) = &s.summary {
         out.push(s.linked(sum));
+    }
+    if let Some(start) = s.start_line() {
+        out.push(start);
     }
     if let Some(badge) = author_badge(s) {
         out.push(badge);
@@ -1111,6 +1127,7 @@ pub fn check_run(stamp: Option<&Stamp>, head: &str, graded: &[Graded], own: Opti
             out.push("Nothing to flag. No reference or call in the repository looks broken by this change.\n".to_string());
         }
         out.push(glance(own));
+        out.extend(own.start_line().map(|l| format!("{l}\n")));
         for sec in own.sections(true) { section(&mut out, sec); }
         out.push(format!("The author can add what each change is for, risks, lessons and a quiz by running `perspica --pr {pr} --post` on their machine. [About perspica]({HOME})"));
         if rules.author_quiz {
@@ -1143,8 +1160,10 @@ pub fn check_run(stamp: Option<&Stamp>, head: &str, graded: &[Graded], own: Opti
             shown.test_lines = own.test_lines;
             shown.skim = own.skim.clone();
             shown.annotations = own.annotations.clone();
+            shown.start = own.start.clone();
         } else {
             shown.annotations.clear();
+            shown.start = None;
         }
     }
     let title = [lead, s.author_title(), shown.headline()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
@@ -1166,6 +1185,7 @@ pub fn check_run(stamp: Option<&Stamp>, head: &str, graded: &[Graded], own: Opti
         out.push(format!("{}\n", shown.linked(sum)));
     }
     out.push(glance(&shown));
+    out.extend(shown.start_line().map(|l| format!("{l}\n")));
     for sec in shown.sections(true) { section(&mut out, sec); }
     if !s.quiz.is_empty() {
         let mut q = vec![format!("{} in the perspica comment{}. Reviewers answer by replying with `/quiz` and their answers.\n",
@@ -1592,7 +1612,7 @@ mod tests {
 
     fn sample() -> Stamp {
         Stamp {
-            v: 1, sha: "abcdef1234567890".into(), version: "0.5.0".into(), files_url: "https://github.com/o/r/pull/7/files".into(), files: 4, changed_lines: 1326, mechanical_lines: 218, test_lines: 300, skim: vec!["Cargo.lock".into()], large: vec![],
+            v: 1, sha: "abcdef1234567890".into(), version: "0.5.0".into(), files_url: "https://github.com/o/r/pull/7/files".into(), files: 4, changed_lines: 1326, mechanical_lines: 218, test_lines: 300, start: Some((Span { name: "run".into(), path: "src/a.rs".into(), start: 10, end: 10, old: false }, 3)), skim: vec!["Cargo.lock".into()], large: vec![],
             summary: Some("Adds a Decisions tab.".into()),
             groups: vec![
                 StampGroup { label: "Session detection".into(), risk: Some("medium".into()), note: Some("Check read-only sessions".into()),
@@ -1628,6 +1648,13 @@ mod tests {
         assert_eq!(back.quiz[0].question, "What does `fit` drop -- first?");
         assert_eq!(back.sha, s.sha);
         assert!(c.contains("**perspica** · 2 changes to review, 1 worth a careful look · 218 of 1,326 changed lines are mechanical · 1 place may need updating"));
+        assert!(!c.contains("**Start with**"), "the groups are already in order");
+        let mut plain = sample();
+        plain.groups.clear();
+        let c2 = render(&plain, true);
+        let start = c2.lines().find(|l| l.starts_with("**Start with** ")).unwrap();
+        assert!(start.starts_with("**Start with** [`run`](https://github.com/o/r/pull/7/files#diff-"), "{start}");
+        assert!(start.ends_with("R10 \"src/a.rs\"). It leads to 3 more changed functions."), "{start}");
         assert!(c.contains("**Quiz required.**"));
         let top = c.lines().find(|l| l.starts_with("**Quiz required.**")).unwrap();
         assert!(top.contains("reply to this pull request with `/quiz` and your answers, like `/quiz 1a 2b`"), "the ask says how: {top}");

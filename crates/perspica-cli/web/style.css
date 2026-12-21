@@ -192,7 +192,6 @@ body.title-shown .source-title .sub { visibility: hidden; }
 .link-btn { background: none; border: none; color: var(--accent); cursor: pointer; font-size: inherit; padding: 0; }
 .link-btn:hover { text-decoration: underline; }
 
-
 /* Layout */
 #app { display: flex; align-items: flex-start; }
 #diff-panel { flex: 1; min-width: 0; }
@@ -619,6 +618,9 @@ body.wrap .hunk { min-width: 0; }
 .flash { animation: flash 1.4s ease-out; }
 
 /* Toasts, dialogs */
+.modal-body .finding-sites { list-style: none; margin: 4px 0; padding: 0; display: grid; gap: 10px; }
+.finding-sites .where { display: block; margin-bottom: 4px; font-family: var(--font-mono); font-size: var(--font-size-sm); color: var(--text-2); overflow-wrap: anywhere; }
+.finding-sites code { display: block; padding: 8px 10px; border-radius: 8px; background: var(--bg-2); color: var(--text-0); overflow-wrap: anywhere; }
 #toast-area { position: fixed; bottom: 16px; right: 16px; z-index: 200; display: grid; gap: 8px; max-width: min(440px, calc(100vw - 32px)); }
 .toast { background: var(--bg-1); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius); padding: 9px 12px; box-shadow: var(--shadow); font-size: var(--font-size-sm); color: var(--text-1); display: flex; gap: 10px; align-items: flex-start; }
 .toast.error { border-left-color: var(--diff-del-fg); }

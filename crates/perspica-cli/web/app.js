@@ -525,6 +525,25 @@ function renderOverview() {
 }
 let titleObserver = null;
 
+/** A finding whose code isn't in the diff. There's nowhere to jump to, so show the code itself. */
+function showFinding(id) {
+    const e = E.get(id), x = checkItems().facts.find(x => x.id === id);
+    if (!e || !x) return;
+    const sites = e.sites?.length ? e.sites.map(s => ({ path: s.file, line: s.line, code: s.text })) : [{ path: x.path, line: x.line, code: x.code }];
+    const actions = [{ label: 'Close' }];
+    if (!S.progress.checked[x.key]) actions.push({ label: 'Mark as checked', onClick: () => {
+        setChecked(x.key, true, [...document.querySelectorAll('[data-check]')].find(b => b.dataset.check === x.key));
+    } });
+    if (e.kind === 'call_sites' && entryHunks.get(id)?.length) actions.push({ label: 'Go to the change', primary: true, onClick: () => jumpToEntry(id) });
+    showDialog({
+        title: x.label,
+        body: `<p>${richText(x.text, false)}</p>
+            <ul class="finding-sites">${sites.map(s => `<li><span class="where">${esc(s.path)}:${s.line}</span>${s.code ? `<code>${esc(s.code.trim())}</code>` : ''}</li>`).join('')}</ul>
+            <p class="muted">${sites.length === 1 ? 'This line isn\'t in the diff, so check it in your editor.' : 'Some of these lines aren\'t in the diff, so check them in your editor.'}</p>`,
+        actions,
+    });
+}
+
 /** The PR's title, or what's being compared when there isn't one. */
 function reviewTitle() {
     const d = S.data, label = d.source?.label || '';
@@ -580,7 +599,7 @@ function checkItems() {
         const more = site && e.sites.length > 1 ? ` +${e.sites.length - 1} more` : '';
         const code = site ? site.text : e.code;
         const label = e.kind === 'broken' ? 'Stale reference' : e.kind === 'call_sites' ? 'Call not updated' : e.kind === 'swapped' ? 'Import source changed' : 'Now unused';
-        facts.push({ key: `e:${e.kind}:${path || ''}:${e.text}`, oldKey: `e:${e.kind}:${e.text}`, ic: KIND[e.kind].ic, kind: e.kind, label, text: e.text, path, line, more, code, notInDiff: e.inDiff === false || site?.in_diff === false });
+        facts.push({ id: e.id, key: `e:${e.kind}:${path || ''}:${e.text}`, oldKey: `e:${e.kind}:${e.text}`, ic: KIND[e.kind].ic, kind: e.kind, label, text: e.text, path, line, more, code, notInDiff: e.inDiff === false || site?.in_diff === false });
     }
     (d.concerns || []).forEach(c => notes.push({ key: 'c:' + c, text: c }));
     return { facts, notes };
@@ -603,7 +622,7 @@ function renderCheck() {
     const box = (x) => `<input type="checkbox" data-check="${esc(x.key)}"${S.progress.checked[x.key] ? ' checked' : ''} title="Mark as checked" aria-label="Mark as checked">`;
     const factRow = (x) => `<div class="check-row${S.progress.checked[x.key] ? ' done' : ''}">${box(x)}
         <div class="check-body"><div class="check-text"><span class="ic k-${x.kind}">${x.ic}</span>${richText(x.text)}</div>
-            <div class="check-where">${locLink(x.path, x.line)}${x.more}${x.notInDiff ? ' · not in this diff' : ''}</div></div></div>`;
+            <div class="check-where">${fileByPath.has(x.path) ? locLink(x.path, x.line) : `<button class="link-btn" data-finding="${x.id}">${esc(x.path)}:${x.line}</button>`}${x.more}${x.notInDiff ? ' · not in this diff' : ''}</div></div></div>`;
     const noteRow = (x) => `<div class="check-row note${S.progress.checked[x.key] ? ' done' : ''}">${box(x)}<div class="check-body"><div class="check-text">${richText(x.text)}</div></div></div>`;
     const breaks = facts.filter(x => x.kind === 'broken' || x.kind === 'call_sites').sort(byDone);
     const behavior = facts.filter(x => x.kind === 'swapped').sort(byDone);
@@ -1442,6 +1461,7 @@ function jumpToEntry(id) {
     const hs = entryHunks.get(id);
     if (hs && hs.length) { revealHunk(hs[0].fi, hs[0].hi, e?.line, true, e?.side); closeMobileSidebar(); return; }
     if (e && e.fi >= 0) { jumpToFile(e.fi, e.line); return; }
+    if (e?.path && checkItems().facts.some(x => x.id === id)) { showFinding(id); return; }
     toast(e?.path ? `${e.path}${e.line ? ':' + e.line : ''} is not part of this diff.` : 'This change has no location in the diff.');
 }
 
@@ -2786,6 +2806,8 @@ function setupListeners() {
             else if (act === 'topic-next') stepTopic(1);
             return;
         }
+        const fd = t.closest('[data-finding]');
+        if (fd) { showFinding(+fd.dataset.finding); return; }
         const tp = t.closest('[data-topic]');
         if (tp) { showTopic(tp.dataset.topic); closeMobileSidebar(); return; }
         const mo = t.closest('[data-moment]');
@@ -2988,7 +3010,6 @@ function toast(msg, kind = '', ms = 4500) {
     while (area.children.length > 3) area.firstChild.remove();
     setTimeout(() => el.remove(), ms);
 }
-
 
 // --- Posting the review on your pull request ---
 /** The author's quiz answers, kept by the server so a PR comment can carry their first-try score. */

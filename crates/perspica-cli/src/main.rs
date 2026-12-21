@@ -6,6 +6,7 @@ mod llm;
 mod web;
 mod deep;
 mod sessions;
+mod start;
 mod saved;
 mod decisions;
 mod learn;
