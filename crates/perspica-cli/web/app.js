@@ -22,6 +22,7 @@ const S = {
     progress: { v: {}, done: {}, checked: {} }, // what's been reviewed (see Progress), saved per review
     expandedNoise: new Set(), // "fi:hi" hunks the user opened despite hideNoise
     collapsedSections: new Set(),
+    focus: null,           // the only sections shown ({keys, label}), or null for all
     currentHunk: -1,
     running: false,
     checkOpen: false,
@@ -973,6 +974,7 @@ function renderMain(keepScroll) {
     // Render the first sections now and the rest progressively in the background,
     // so in-page search (Ctrl+F) finds everything on normal-sized diffs. Very large
     // diffs stay lazy (rendered as they approach the viewport).
+    applyFocus();
     const gen = ++renderGeneration;
     pending.slice(0, 4).forEach(b => renderSectionBody(b.closest('.section')));
     let budgetLines = BACKGROUND_RENDER_LINES;
@@ -1021,11 +1023,13 @@ function fileHeadHtml(fi) {
         ${f.status === 'R' ? `<span class="from">← ${esc(f.old_path)}</span>` : ''}
         <button class="copy-btn" data-copy="${esc(f.new_path)}" title="Copy path" aria-label="Copy path">${IC.copy}</button>
         ${tags.join('')}
-        <span class="spacer"></span>
+        <span class="spacer"></span>${focusBtn('f' + fi)}
         <span class="stats"><span class="a">+${add}</span><span class="d">−${del}</span></span>
         <label class="viewed-toggle" title="Mark as viewed (v)"><input type="checkbox" data-viewed="f${fi}"${viewed ? ' checked' : ''}><span>Viewed</span></label>
     </div>`;
 }
+
+function focusBtn(key) { return `<button class="focus-btn" data-focus="${key}" title="Show only this (o)">Focus</button>`; }
 
 function groupHeadHtml(g, gi) {
     const reviewed = isViewed('g', gi);
@@ -1042,7 +1046,7 @@ function groupHeadHtml(g, gi) {
         <span class="chev">▼</span><span class="num">${gi + 1}</span>${depth}<span class="title">${richText(g.label, false)}</span>
         ${f ? `<span class="flow-file"${fileByPath.has(f.file) ? ` data-goto-file="${fileByPath.get(f.file)}"` : ''} title="${esc(f.file)}">${esc(shortPath(f.file))}</span>` : ''}${reach}
         ${changedSince('g', gi) ? CHANGED_TAG : ''}${riskHtml(g.risk)}${originChip(g)}${topicChip(g)}
-        <span class="spacer"></span>${statsHtml(st)}
+        <span class="spacer"></span>${focusBtn('g' + gi)}${statsHtml(st)}
         <label class="viewed-toggle" title="Mark as viewed (v)"><input type="checkbox" data-viewed="g${gi}"${reviewed ? ' checked' : ''}><span>Viewed</span></label>
     </div>`;
 }
@@ -1389,7 +1393,7 @@ function navigable() {
     return order.filter(k => {
         const [fi, hi] = k.split(':').map(Number);
         const h = S.data.results[fi].hunks[hi];
-        return !(S.hideNoise && h.noise);
+        return !(S.hideNoise && h.noise) && (!S.focus || S.focus.keys.has(sectionOf(k)));
     });
 }
 
@@ -1398,7 +1402,11 @@ function navigateChange(dir) {
     if (!list.length) { toast('No changes to navigate' + (S.hideNoise ? ' (mechanical changes are hidden, press m)' : '')); return; }
     // Continue from the hunk nearest the top of the viewport.
     let idx = list.indexOf(order[S.currentHunk]);
-    if (idx < 0) idx = dir > 0 ? -1 : list.length;
+    if (idx < 0 && S.currentHunk >= 0) {
+        // The current change is folded, so continue from its place in the list.
+        const after = list.findIndex(k => order.indexOf(k) > S.currentHunk);
+        idx = after < 0 ? list.length - (dir > 0 ? 1 : 0) : dir > 0 ? after - 1 : after;
+    } else if (idx < 0) idx = dir > 0 ? -1 : list.length;
     const next = Math.max(0, Math.min(list.length - 1, idx + dir));
     const [fi, hi] = list[next].split(':').map(Number);
     revealHunk(fi, hi, null, false);
@@ -1406,21 +1414,30 @@ function navigateChange(dir) {
     updateNavCounter();
 }
 
+/** Make a change the current one. The scroll observer waits, since it can't see folded changes and would pick another. */
+let holdUntil = 0;
+function setCurrent(idx) {
+    S.currentHunk = idx;
+    holdUntil = performance.now() + (instantScroll ? 150 : 700);
+    updateNavCounter();
+}
+
 function onHunkVisible(entries) {
-    for (const en of entries) {
-        if (!en.isIntersecting) continue;
-        const idx = order.indexOf(en.target.dataset.hunk);
-        if (idx >= 0) { S.currentHunk = idx; updateNavCounter(); }
-    }
+    if (performance.now() < holdUntil) return;
+    // After a jump several come into view at once. The one being read is the topmost.
+    const top = entries.filter(en => en.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+    const idx = top ? order.indexOf(top.target.dataset.hunk) : -1;
+    if (idx >= 0) { S.currentHunk = idx; updateNavCounter(); }
 }
 
 function updateNavCounter() {
     const list = navigable();
+    const hidden = (S.focus ? order.filter(k => S.focus.keys.has(sectionOf(k))).length : order.length) - list.length;
     const cur = list.indexOf(order[S.currentHunk]);
     document.getElementById('nav-counter').textContent = list.length
         ? `${cur >= 0 ? `Change ${cur + 1} of ${list.length}` : `${list.length} change${pl(list.length)}`}`
-        : (order.length ? `${order.length} mechanical change${pl(order.length)} hidden` : 'No changes');
-    document.getElementById('nav-counter').title = list.length < order.length ? `${order.length - list.length} mechanical changes are folded (m shows them)` : '';
+        : (hidden ? `${hidden} mechanical change${pl(hidden)} hidden` : 'No changes');
+    document.getElementById('nav-counter').title = hidden && list.length ? `${hidden} mechanical change${hidden === 1 ? ' is' : 's are'} folded (m shows them)` : '';
     const k = order[S.currentHunk];
     document.getElementById('nav-location').textContent = k ? S.data.files[+k.split(':')[0]].new_path : '';
     markCurrent();
@@ -1451,11 +1468,44 @@ function markCurrent() {
     else if (r.bottom > b.bottom - 8) box.scrollTop += r.bottom - (b.bottom - 8);
 }
 
+// --- Focus ---
+/** Show only these sections. Keys look like 'g3' or 'f2'. */
+function setFocus(keys, label) {
+    S.focus = { keys: new Set(keys), label };
+    applyFocus();
+    const first = document.getElementById('s-' + keys[0]);
+    if (first?.classList.contains('collapsed')) { first.classList.remove('collapsed'); S.collapsedSections.delete(keys[0]); }
+    if (first) renderSectionBody(first);
+    window.scrollTo({ top: 0 });
+    setCurrent(order.findIndex(k => S.focus.keys.has(sectionOf(k))));
+}
+function clearFocus() {
+    if (!S.focus) return;
+    const k = order[S.currentHunk], key = k ? sectionOf(k) : [...S.focus.keys][0];
+    S.focus = null;
+    applyFocus();
+    const section = document.getElementById('s-' + key);
+    if (section) { renderAbove(section); section.scrollIntoView({ block: 'start' }); }
+    setCurrent(S.currentHunk);
+}
+function applyFocus() {
+    document.body.classList.toggle('focused', !!S.focus);
+    document.querySelectorAll('#diff-scroll > .section').forEach(s => s.classList.toggle('in-focus', !!S.focus?.keys.has(s.dataset.key)));
+    document.getElementById('focus-bar').innerHTML = S.focus
+        ? `<span>Showing only <b>${esc(S.focus.label)}</b></span><button class="plain-btn" data-action="clear-focus" title="Show everything (Esc)">Show everything</button>` : '';
+}
+/** The section a change is shown in. */
+function sectionOf(k) { return grouped() ? 'g' + hunkGroup.get(k) : 'f' + k.split(':')[0]; }
+function sectionLabel(key) { return key[0] === 'g' ? groups[+key.slice(1)].label.replace(/`/g, '') : S.data.files[+key.slice(1)].new_path; }
+function focusOne(key) { setFocus([key], sectionLabel(key)); }
+/** Going to a section outside the focus moves the focus there. */
+function bringIntoFocus(section) { if (S.focus && !S.focus.keys.has(section.dataset.key)) focusOne(section.dataset.key); }
+
 /** Render the lazily rendered sections above `section`, so a scroll to it lands where it stays. */
 function renderAbove(section) {
     for (const b of document.querySelectorAll('.section-body[data-pending]')) {
         const s = b.closest('.section');
-        if (s !== section && !s.classList.contains('collapsed') && (s.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING)) renderSectionBody(s);
+        if (s !== section && !s.classList.contains('collapsed') && (!S.focus || s.classList.contains('in-focus')) && (s.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING)) renderSectionBody(s);
     }
 }
 
@@ -1465,6 +1515,7 @@ function revealHunk(fi, hi, line, flash = true, side = 'new') {
     const section = document.getElementById('s-' + secKey);
     if (!section) return;
     if (section.classList.contains('collapsed')) { section.classList.remove('collapsed'); S.collapsedSections.delete(secKey); }
+    bringIntoFocus(section);
     renderAbove(section);
     renderSectionBody(section);
     let el = document.getElementById(`h-${fi}-${hi}`);
@@ -1493,7 +1544,7 @@ function revealHunk(fi, hi, line, flash = true, side = 'new') {
     target.scrollIntoView({ block: target === el || target === intro ? 'start' : 'center', behavior: scrollBehavior() });
     if (flash) { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
     const idx = order.indexOf(key);
-    if (idx >= 0) { S.currentHunk = idx; updateNavCounter(); }
+    if (idx >= 0) setCurrent(idx);
 }
 
 function jumpToEntry(id) {
@@ -1515,9 +1566,11 @@ function jumpToFile(fi, line) {
     const section = document.getElementById('s-f' + fi);
     if (!section) return;
     section.classList.remove('collapsed'); S.collapsedSections.delete('f' + fi);
+    bringIntoFocus(section);
     renderAbove(section);
     renderSectionBody(section);
     section.scrollIntoView({ block: 'start', behavior: scrollBehavior() });
+    setCurrent(order.findIndex(k => k.startsWith(fi + ':')));
     if (line) toast(`Line ${line} is unchanged. Use “Show unchanged lines” in the file to see it.`);
 }
 
@@ -1533,7 +1586,13 @@ function currentFileIdx() {
 }
 
 function jumpSection(dir) {
-    const sections = [...document.querySelectorAll('.section')];
+    if (S.focus?.keys.size === 1) {
+        const all = [...document.querySelectorAll('#diff-scroll > .section')].map(s => s.dataset.key);
+        const next = all[all.indexOf([...S.focus.keys][0]) + dir];
+        if (next) focusOne(next);
+        return;
+    }
+    const sections = [...document.querySelectorAll('.section')].filter(s => s.offsetParent);
     const top = 100;
     let idx = sections.findIndex(s => s.getBoundingClientRect().top > top + 2);
     if (idx < 0) idx = sections.length;
@@ -1706,11 +1765,12 @@ function jumpToGroup(gi, instant = false) {
     if (section.classList.contains('collapsed') && !isViewed('g', gi)) {
         section.classList.remove('collapsed'); S.collapsedSections.delete('g' + gi);
     }
+    bringIntoFocus(section);
     renderAbove(section);
     renderSectionBody(section);
     section.scrollIntoView({ block: 'start', behavior: instant ? 'auto' : scrollBehavior() });
     const first = groupHunks(gi)[0];
-    if (first) { S.currentHunk = order.indexOf(first.fi + ':' + first.hi); updateNavCounter(); }
+    if (first) setCurrent(order.indexOf(first.fi + ':' + first.hi));
 }
 
 // --- LLM analysis ---
@@ -1869,6 +1929,7 @@ async function runAnalysis({ model, depth, full }) {
         S.data.llm_model = result.model;
         S.data.llm_saved_at = null;
         S.mode = 'intent'; store.set('mode', 'intent'); store.set('lastGrouped', 'intent');
+        S.focus = null;
         derive();
         foldSections();
         renderHeader(); renderOverview(); renderSidebar(); renderMain();
@@ -2733,6 +2794,7 @@ function setMode(mode) {
     if (mode === 'flow' && !hasFlow()) { toast('No call flow in this diff.'); return; }
     const prev = S.mode;
     S.mode = mode;
+    S.focus = null;
     if ((mode === 'flow') !== (prev === 'flow')) buildGroups();
     if (mode === 'intent' && !groups.length) { S.mode = prev; buildGroups(); toast('Nothing to group.'); return; }
     store.set('mode', mode);
@@ -2837,6 +2899,7 @@ function setupListeners() {
             else if (act === 'mode-flow') setMode('flow');
             else if (act === 'toggle-check') { S.checkOpen = !S.checkOpen; renderOverview(); }
             else if (act === 'copy-prompt') showPrompt();
+            else if (act === 'clear-focus') clearFocus();
             else if (act === 'toggle-asked') { S.askedOpen = !S.askedOpen; renderOverview(); }
             else if (act === 'tab-changes') { S.tab = 'changes'; renderSidebar(); if (isMobile()) document.body.classList.add('sidebar-open'); }
             else if (act === 'learn-start') startLearn();
@@ -2848,6 +2911,8 @@ function setupListeners() {
             else if (act === 'topic-next') stepTopic(1);
             return;
         }
+        const fo = t.closest('[data-focus]');
+        if (fo) { focusOne(fo.dataset.focus); return; }
         const fd = t.closest('[data-finding]');
         if (fd) { showFinding(+fd.dataset.finding); return; }
         const tp = t.closest('[data-topic]');
@@ -2948,6 +3013,7 @@ function setupListeners() {
             if (document.body.classList.contains('sidebar-open')) { closeMobileSidebar(); return; }
             if (e.target.id === 'toc-filter') { e.target.value = ''; applyFilter(''); e.target.blur(); return; }
             if (e.target.tagName === 'INPUT') { e.target.blur(); return; }
+            if (S.focus && S.area === 'review') { clearFocus(); e.preventDefault(); return; }
         }
         if (modalOpen || e.metaKey || e.ctrlKey || e.altKey) return;
         if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
@@ -2978,6 +3044,11 @@ function setupListeners() {
             n: () => jumpSection(1), p: () => jumpSection(-1),
             f: () => setMode('files'), i: () => setMode('intent'), r: () => setMode('flow'),
             u: () => setView('unified'), s: () => setView('split'),
+            o: () => {
+                if (S.focus) { clearFocus(); return; }
+                const i = grouped() ? currentGroupIdx() : currentFileIdx();
+                if (i >= 0) focusOne((grouped() ? 'g' : 'f') + i);
+            },
             m: () => setHideNoise(!S.hideNoise),
             w: () => setWrap(!S.wrap),
             b: toggleSidebar, t: toggleTheme,
@@ -2989,7 +3060,8 @@ function setupListeners() {
                     const on = !isViewed('g', gi);
                     setViewed('g', gi, on);
                     if (!on) return;
-                    const next = groups.findIndex((_, i) => i > gi && !isViewed('g', i));
+                    const inFocus = groups.findIndex((_, i) => S.focus?.keys.has('g' + i) && !isViewed('g', i));
+                    const next = inFocus >= 0 ? inFocus : groups.findIndex((_, i) => i > gi && !isViewed('g', i));
                     const any = next >= 0 ? next : groups.findIndex((_, i) => !isViewed('g', i));
                     if (any >= 0) jumpToGroup(any, true); else toast('All sections viewed.');
                     return;
