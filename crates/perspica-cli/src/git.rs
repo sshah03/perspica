@@ -221,11 +221,51 @@ fn short(rev: &str) -> &str {
 /// Collect every changed file for a target: one `git diff` for patches, one
 /// `git cat-file --batch` for contents.
 pub fn collect(target: &Target) -> Result<Vec<GitFileDiff>, String> {
+    collect_with(target, false)
+}
+
+/// `git diff` normally saves what it learns about touched files in the index, which locks it for a moment.
+/// This doesn't, so it can run while an agent is using git.
+pub fn collect_leaving_index(target: &Target) -> Result<Vec<GitFileDiff>, String> {
+    collect_with(target, true)
+}
+
+const LEAVE_INDEX: [&str; 2] = ["-c", "diff.autoRefreshIndex=false"];
+
+/// Changes whenever the target's code might have. Reads no file contents, so it's cheap to ask often.
+pub fn signature(target: &Target) -> Result<String, String> {
+    let args = target.diff_args();
+    let mut raw_args = LEAVE_INDEX.to_vec();
+    raw_args.extend(["diff", "--no-relative", "--no-renames", "--raw", "--no-abbrev", "-z"]);
+    raw_args.extend(args.iter().map(String::as_str));
+    let raw = git_cmd(&raw_args)?;
+    let mut out = format!("{args:?}{raw}");
+    if target.is_worktree() {
+        let root = repo_root().ok_or("not inside a git work tree")?;
+        let untracked = git_cmd(&["ls-files", "--others", "--exclude-standard", "-z", "--full-name", ":/"])?;
+        // Every other part of the raw output is a path. The rest start with a colon.
+        for path in raw.split('\0').filter(|p| !p.starts_with(':')).chain(untracked.split('\0')).filter(|p| !p.is_empty()) {
+            out.push_str(path);
+            out.push_str(&file_stamp(&root.join(path)));
+        }
+    }
+    Ok(out)
+}
+
+/// A file's size and when it was last written.
+pub fn file_stamp(path: &std::path::Path) -> String {
+    let meta = std::fs::metadata(path).ok();
+    format!("{:?}{:?};", meta.as_ref().map(|m| m.len()), meta.and_then(|m| m.modified().ok()))
+}
+
+fn collect_with(target: &Target, leave_index: bool) -> Result<Vec<GitFileDiff>, String> {
+    let config: &[&str] = if leave_index { &LEAVE_INDEX } else { &[] };
     let args = target.diff_args();
     let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
 
     // Pin options user config could change: root-relative paths, a/ b/ prefixes.
-    let mut ns_args = vec!["diff", "-M", "--no-relative", "--name-status", "-z"];
+    let mut ns_args = config.to_vec();
+    ns_args.extend(["diff", "-M", "--no-relative", "--name-status", "-z"]);
     ns_args.extend(&arg_refs);
     let entries = parse_name_status_z(&git_cmd(&ns_args)?);
     if entries.is_empty() {
@@ -240,9 +280,10 @@ pub fn collect(target: &Target) -> Result<Vec<GitFileDiff>, String> {
         };
     }
 
-    let mut patch_args = vec![
+    let mut patch_args = config.to_vec();
+    patch_args.extend([
         "diff", "-M", "--no-relative", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U3",
-    ];
+    ]);
     patch_args.extend(&arg_refs);
     let patches = split_patches(&git_cmd(&patch_args)?);
     // Working-tree paths from git are relative to the repo root, not the cwd.
@@ -293,6 +334,10 @@ pub fn collect(target: &Target) -> Result<Vec<GitFileDiff>, String> {
             read_blob(new_spec)
         };
         let raw = patch_for(&patches, status, &old_path, &new_path);
+        // Without refreshing the index, git also lists files that were touched but are the same.
+        if leave_index && status == 'M' && raw.is_empty() {
+            continue;
+        }
         let binary = unreadable
             || raw.contains("\nBinary files ") || raw.contains("\nGIT binary patch")
             || old_bytes.contains(&0) || new_bytes.contains(&0);
@@ -824,6 +869,8 @@ fn parse_hunk_header(line: &str) -> Option<(usize, usize)> {
 fn git_cmd(args: &[&str]) -> Result<String, String> {
     let output = Command::new("git")
         .args(args)
+        // `git status` would otherwise lock the index to update it.
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .output()
         .map_err(|e| format!("Failed to run git: {e}"))?;
     if !output.status.success() {

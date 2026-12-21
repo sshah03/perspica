@@ -1,5 +1,6 @@
 mod git;
 mod render_tty;
+mod review;
 mod render_json;
 mod intel;
 mod llm;
@@ -15,7 +16,7 @@ mod github;
 mod private;
 
 use clap::Parser;
-use perspica_core::cross_file::{BrokenReferenceEntry, CallSite, CrossFileManifest, FileChange};
+use perspica_core::cross_file::{BrokenReferenceEntry, CallSite, CrossFileManifest};
 use perspica_core::manifest::{Location, Side};
 use perspica_core::{DiffResult, Language};
 use serde::{Deserialize, Serialize};
@@ -305,132 +306,19 @@ fn main() {
     } else {
         Cli::parse()
     };
-    let format = if cli.json { "json" } else if cli.web { "web" } else { cli.format.as_str() };
+    let format = if cli.json { "json" } else if cli.web { "web" } else { cli.format.as_str() }.to_string();
 
-    // Gather inputs
-    let file_mode = cli.old_file.is_some() || cli.new_file.is_some();
-    let branch_base = match &cli.branch {
-        Some(b) => Some(b.as_str()),
-        None if !file_mode && !cli.staged && cli.git.is_none() && cli.pr.is_none() && git::repo_root().is_some() => Some(""),
-        None => None,
-    };
-    if !file_mode {
+    if !(cli.old_file.is_some() || cli.new_file.is_some()) {
         // git reports root-relative paths; run everything from the root.
         if let Some(root) = git::repo_root() {
             let _ = std::env::set_current_dir(root);
         }
     }
-    let mut source = SourceInfo { label: String::new(), pr_title: None, title: None, pr_url: None, author_context: None, sessions: Default::default(), window: None, detail: None, repo: None, repo_url: None };
-    let mut target: Option<git::Target> = None;
-    let diffs: Vec<git::GitFileDiff> = if let Some(pr) = cli.pr {
-        let (t, info) = git::pr_target(pr).unwrap_or_else(|e| fail(e));
-        source.label = format!("PR #{}", info.number);
-        source.detail = Some(format!("PR #{}: {}\n{}\n{}", info.number, info.title, info.url, t.detail()));
-        source.author_context = Some(format!("{}\n\n{}", info.title, info.body));
-        source.pr_title = Some(info.title);
-        source.pr_url = Some(info.url);
-        let d = git::collect(&t).unwrap_or_else(|e| fail(e));
-        target = Some(t);
-        d
-    } else if let Some(base) = branch_base {
-        let t = git::Target::branch(Some(base).filter(|b| !b.is_empty())).unwrap_or_else(|e| fail(e));
-        source.label = t.label();
-        source.detail = Some(t.detail());
-        source.author_context = git::commit_messages(&t);
-        source.title = git::only_commit(&t);
-        let d = git::collect(&t).unwrap_or_else(|e| fail(e));
-        target = Some(t);
-        d
-    } else if cli.staged || cli.git.is_some() {
-        let t = if cli.staged { git::Target::Staged } else { git::Target::from_spec(cli.git.as_deref()).unwrap_or_else(|e| fail(e)) };
-        source.label = t.label();
-        source.detail = Some(t.detail());
-        source.author_context = git::commit_messages(&t);
-        source.title = git::only_commit(&t);
-        let d = git::collect(&t).unwrap_or_else(|e| fail(e));
-        target = Some(t);
-        d
-    } else {
-        file_pair_input(&cli)
-    };
-
-    // Agent sessions describe the local user's own work only.
-    if let (Some(t), false) = (&target, cli.no_sessions || target.as_ref().is_some_and(|t| !git::is_own_change(t))) {
-        if let (Some(root), Some(since)) = (git::repo_root(), git::base_time(t)) {
-            let changed: Vec<String> = diffs.iter().map(|d| d.new_path.clone()).collect();
-            // A little slack: the commit is made just after the last prompt's work.
-            let until = git::head_time(t).map(|h| h + 120);
-            source.sessions = sessions::find(&root, &changed, since, until);
-            source.window = Some(sessions::Window { root, changed, since, until });
-            // Reading transcripts should never be silent.
-            let ctx = &source.sessions;
-            if !ctx.is_empty() {
-                let mut agents: Vec<&str> = ctx.sessions.iter().map(|s| if s.agent == "codex" { "Codex" } else { "Claude Code" }).collect();
-                agents.dedup();
-                let n = ctx.sessions.len();
-                eprintln!("Using your prompts from {n} {} session{} that edited these files (--no-sessions to skip).",
-                    agents.join(" and "), if n == 1 { "" } else { "s" });
-            }
-        }
-    }
-
-    if target.is_some() {
-        if let Some((name, url)) = git::repo_identity() {
-            source.repo = Some(name);
-            source.repo_url = url;
-        }
-    }
-
-    if diffs.is_empty() {
-        eprintln!("No changes found{}.", if source.label.is_empty() { String::new() } else { format!(" ({})", source.label) });
+    let review::Loaded { mut multi, target, key } = review::load(&cli).unwrap_or_else(|e| fail(e));
+    if multi.files.is_empty() {
+        let label = &multi.source.label;
+        eprintln!("No changes found{}.", if label.is_empty() { String::new() } else { format!(" ({label})") });
         std::process::exit(0);
-    }
-
-    // Analyze
-    let changes: Vec<FileChange> = diffs.iter().map(|d| {
-        let hunks = git::parse_unified_diff(&d.raw_unified_diff);
-        FileChange {
-            old_path: d.old_path.clone(),
-            new_path: d.new_path.clone(),
-            old_source: d.old_content.clone(),
-            new_source: d.new_content.clone(),
-            language: d.language,
-            display_hunks: if hunks.is_empty() && !d.binary { None } else { Some(hunks) },
-            role: d.role,
-        }
-    }).collect();
-    let analysis = perspica_core::analyze_multi(&changes).unwrap_or_else(|e| fail(format!("analysis failed: {e}")));
-    drop(changes);
-
-    let files: Vec<FileEntry> = diffs.into_iter().map(|d| FileEntry {
-        old_path: d.old_path,
-        new_path: d.new_path,
-        language: format!("{:?}", d.language),
-        old_source: d.old_content,
-        new_source: d.new_content,
-        status: d.status.to_string(),
-        binary: d.binary,
-    }).collect();
-
-    let mut multi = MultiFileResult {
-        version: env!("CARGO_PKG_VERSION").to_string(),
-        source,
-        files,
-        results: analysis.file_results.into_iter().map(|(_, r)| r).collect(),
-        cross_file: analysis.cross_file,
-        intent_groups: None,
-        summary: None,
-        concerns: vec![],
-        llm_provider: None,
-        llm_model: None,
-        llm_saved_at: None,
-        llm_error: None,
-        learn: None,
-        decisions: None,
-    };
-
-    if let Some(t) = &target {
-        enrich_with_repo_references(&mut multi, t);
     }
 
     // Optional LLM analysis
@@ -446,7 +334,6 @@ fn main() {
 
     // A saved analysis of this exact diff: shown in the viewer, and reused by -s
     // when it came from the same model and depth (unless --fresh).
-    let key = saved::key(&multi);
     let mut reused = false;
     if let Some(s) = saved::load(&key, &multi).filter(|_| !cli.fresh) {
         let matches = cli.model.as_deref().is_none_or(|m| m == s.model) && (!cli.deep || s.depth == "thorough");
@@ -489,11 +376,8 @@ fn main() {
         return;
     }
 
-    // A pull request's own review, or the current branch's, can be posted on it.
-    let share = target.as_ref().filter(|t| cli.pr.is_some() || matches!(t, git::Target::Branch { .. }))
-        .map(|t| github::Share { pr: cli.pr, head: git::reviewed_commit(t) });
     if cli.post {
-        let Some(share) = share else { fail("--post shares the review of a pull request. Run it on your PR's branch, or with --pr N.") };
+        let Some(share) = review::share(&cli, target.as_ref()) else { fail("--post shares the review of a pull request. Run it on your PR's branch, or with --pr N.") };
         let mut settings = saved::load_post_settings();
         for (flag, value) in [(cli.concerns, &mut settings.concerns), (cli.lessons, &mut settings.lessons), (cli.quiz_score, &mut settings.quiz_score), (cli.ask_quiz, &mut settings.ask_quiz), (cli.require_quiz, &mut settings.require_quiz)] {
             if let Some(v) = flag { *value = v; }
@@ -504,7 +388,7 @@ fn main() {
         return;
     }
 
-    match format {
+    match format.as_str() {
         "json" => render_json::render_multi(&multi),
         "html" => {
             let left_out = for_sharing(&mut multi);
@@ -516,42 +400,9 @@ fn main() {
             }
             eprintln!("Wrote {}", cli.out.display());
         }
-        "web" => rt.block_on(web::serve(multi, cli.port, provider, detect, !cli.no_open, key, share)),
+        "web" => rt.block_on(web::serve(cli, review::Loaded { multi, target, key }, provider, detect)),
         _ => render_tty::render_multi(&multi, !cli.no_color, cli.show_noise, cli.full_diff),
     }
-}
-
-/// Two files on disk (or one missing, for added/deleted).
-fn file_pair_input(cli: &Cli) -> Vec<git::GitFileDiff> {
-    let (Some(old_path), Some(new_path)) = (&cli.old_file, &cli.new_file) else {
-        eprintln!("Usage: perspica <old_file> <new_file>");
-        eprintln!("       perspica [--branch [<base>]] | --staged | --git [<range>] | --pr <number>");
-        eprintln!("Run `perspica --help` for all options.");
-        std::process::exit(1);
-    };
-    let read = |p: &PathBuf| std::fs::read(p).unwrap_or_else(|e| fail(format!("reading {}: {e}", p.display())));
-    let (old_bytes, new_bytes) = (read(old_path), read(new_path));
-    let binary = old_bytes.contains(&0) || new_bytes.contains(&0);
-    let language = match &cli.language {
-        Some(l) => parse_language(l),
-        None => Language::from_path(&new_path.display().to_string()),
-    };
-    let raw = git::no_index_diff(&old_path.display().to_string(), &new_path.display().to_string()).unwrap_or_default();
-    if old_bytes == new_bytes {
-        return vec![];
-    }
-    vec![git::GitFileDiff {
-        old_path: old_path.display().to_string(),
-        new_path: new_path.display().to_string(),
-        old_content: if binary { String::new() } else { String::from_utf8_lossy(&old_bytes).into_owned() },
-        new_content: if binary { String::new() } else { String::from_utf8_lossy(&new_bytes).into_owned() },
-        language: if binary { Language::Unknown } else { language },
-        raw_unified_diff: raw,
-        status: 'M',
-        binary,
-        // Comparing two files directly means reviewing them as code, wherever they live.
-        role: Some(perspica_core::roles::FileRole::Source),
-    }]
 }
 
 /// Search the whole repository (not just changed files) for references to

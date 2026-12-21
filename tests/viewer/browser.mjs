@@ -69,10 +69,19 @@ export async function openBrowser() {
         errors, run, until,
         goto: url => open('Page.navigate', { url }),
         reload: () => open('Page.reload', {}),
+        /** Clicks something that reloads the page. */
+        click: async selector => {
+            const l = loaded();
+            await run(`document.querySelector(${JSON.stringify(selector)}).click()`);
+            await l;
+            await until(`document.querySelector('.section, .section-note')`, 'the diff');
+        },
         key: async (key) => {
             await send('Input.dispatchKeyEvent', { type: 'keyDown', key, text: key.length === 1 ? key : undefined });
             await send('Input.dispatchKeyEvent', { type: 'keyUp', key });
         },
+        /** A picture of the page as base64 PNG, for looking at by hand. */
+        shot: async () => (await send('Page.captureScreenshot')).data,
         close: async () => {
             const gone = new Promise(r => chrome.once('exit', r));
             send('Browser.close').catch(() => {});

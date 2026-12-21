@@ -41,6 +41,8 @@ perspica old.ts new.ts           # two files
 
 Add `--web` to any of these to open the viewer. It uses port 7890, or the next free one, and `--port` picks another. `--no-open` starts it without opening a browser tab. When you compare two files, `--language` sets their language if perspica gets it wrong.
 
+If the code changes while the viewer is open, a notice in the corner offers to refresh. Nothing moves until you do, and what you've marked as viewed stays marked unless that code changed. A pull request opened with `--pr` stays at the commit it was at, so run perspica again for a newer one.
+
 `perspica --help` lists the review options.
 
 ## What it recognizes
