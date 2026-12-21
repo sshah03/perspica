@@ -695,7 +695,7 @@ function renderCheck() {
     const haveModel = hasLlmGroups();
     if (!all.length) {
         return `<div class="check-card empty"><div class="ov-label">Before merging</div>
-            <div class="check-empty"><span class="ok-mark">✓</span> Nothing found: no stale references, missed call sites or unused code.${haveModel || S.static ? '' : ' Analyze… adds the model’s notes.'}</div></div>`;
+            <div class="check-empty"><span class="ok-mark">✓</span> No stale references, missed call sites or newly unused code. This doesn't check whether the change behaves correctly.${haveModel || S.static ? '' : ' Analyze… adds the model’s notes.'}</div></div>`;
     }
     const byDone = (a, b) => (!!S.progress.checked[a.key]) - (!!S.progress.checked[b.key]);
     const box = (x) => `<input type="checkbox" data-check="${esc(x.key)}"${S.progress.checked[x.key] ? ' checked' : ''} title="Mark as checked" aria-label="Mark as checked">`;
@@ -3030,6 +3030,18 @@ async function runLearn(concept, model) {
 }
 
 // --- Mode / view switches ---
+/** Pick another order. Keeps your place, unless you're still at the top of the page. */
+function switchMode(mode) {
+    if (mode === S.mode) return;
+    const reading = document.getElementById('diff-scroll').getBoundingClientRect().top < 0;
+    const at = reading ? order[S.currentHunk] : null;
+    setMode(mode);
+    if (!at || S.mode !== mode) return;
+    const was = instantScroll;
+    instantScroll = true;
+    revealHunk(...at.split(':').map(Number), null, false);
+    instantScroll = was;
+}
 function setMode(mode) {
     if (mode === 'flow' && !hasFlow()) { toast('No call flow in this diff.'); return; }
     const prev = S.mode;
@@ -3096,7 +3108,7 @@ function toggleTheme() {
 
 // --- Events ---
 function setupListeners() {
-    document.getElementById('mode-toggle').addEventListener('click', e => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); });
+    document.getElementById('mode-toggle').addEventListener('click', e => { const b = e.target.closest('[data-mode]'); if (b) switchMode(b.dataset.mode); });
     document.getElementById('area-toggle').addEventListener('click', e => { const b = e.target.closest('[data-area]'); if (b) setArea(b.dataset.area); });
     window.addEventListener('message', onFrameMessage);
     document.getElementById('view-toggle').addEventListener('click', e => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
@@ -3288,7 +3300,7 @@ function setupListeners() {
             l: () => setArea('learn'), d: () => setArea('decisions'),
             j: () => navigateChange(1), k: () => navigateChange(-1),
             n: () => jumpSection(1), p: () => jumpSection(-1),
-            f: () => setMode('files'), i: () => setMode('intent'), r: () => setMode('flow'),
+            f: () => switchMode('files'), i: () => switchMode('intent'), r: () => switchMode('flow'),
             u: () => setView('unified'), s: () => setView('split'),
             o: () => {
                 if (S.focus) { clearFocus(); return; }
