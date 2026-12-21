@@ -509,11 +509,14 @@ body.sidebar-collapsed #sidebar { display: none; }
 
 .group-head .num { color: var(--text-3); font-size: var(--font-size-read); font-variant-numeric: tabular-nums; }
 .group-head .title { font-weight: 500; color: var(--text-0); font-size: var(--font-size-read); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.group-intro { padding: 9px 14px; border-bottom: 1px solid var(--border-subtle); font-size: var(--font-size-sm); color: var(--text-2); display: grid; gap: 6px; }
+.group-intro { position: sticky; left: 0; width: 100cqw; padding: 9px 14px; border-bottom: 1px solid var(--border-subtle); font-size: var(--font-size-sm); color: var(--text-2); display: grid; gap: 6px; }
 .group-intro .verify b { color: var(--sig-fg); font-weight: 500; }
 .group-intro .subs { display: flex; flex-wrap: wrap; gap: 6px; }
 
-.section-body { overflow-x: auto; border-radius: 0 0 11px 11px; }
+/* Every change in a section is as wide as its longest line, so they scroll as one. Strips between the
+   code are as wide as what's visible (cqw) and stay put. */
+.section-body { overflow-x: auto; border-radius: 0 0 11px 11px; container-type: inline-size; display: grid; grid-template-columns: minmax(max-content, 1fr); }
+.split .section-body { grid-template-columns: minmax(0, 1fr); }
 .section-note { padding: 14px; color: var(--text-3); font-size: var(--font-size-sm); text-align: center; }
 .placeholder { color: var(--text-3); font-size: var(--font-size-sm); padding: 14px; }
 
@@ -524,7 +527,7 @@ body.sidebar-collapsed #sidebar { display: none; }
 .hunk-head {
     display: flex; align-items: center; gap: 8px; padding: 3px 14px; min-height: 26px;
     background: var(--bg-1); color: var(--text-3); font-size: var(--font-size-xs);
-    font-family: var(--font-mono); position: sticky; left: 0; width: var(--pane-w, 100%);
+    font-family: var(--font-mono); position: sticky; left: 0; width: 100cqw;
 }
 /* Nothing to add to the section's own header. */
 :is(.hunk:first-child, .group-intro + .hunk) > .hunk-head.bare { display: none; }
@@ -536,7 +539,7 @@ body.sidebar-collapsed #sidebar { display: none; }
 .noise-row {
     display: flex; align-items: center; gap: 8px; padding: 6px 14px; font-size: var(--font-size-sm);
     color: var(--text-3);
-    position: sticky; left: 0; width: var(--pane-w, 100%);
+    position: sticky; left: 0; width: 100cqw;
 }
 .noise-row .link-btn { font-size: var(--font-size-sm); }
 
@@ -558,7 +561,7 @@ body.sidebar-collapsed #sidebar { display: none; }
 .row .ntag { position: sticky; right: 0; font-family: var(--font-sans); font-size: var(--font-size-xs); color: var(--text-1); padding: 0 14px 0 10px; flex-shrink: 0; background: inherit; }
 .row.target { box-shadow: inset 3px 0 0 var(--accent); }
 
-.expand { display: flex; align-items: center; gap: 4px; padding: 1px 10px; min-height: 22px; font-size: var(--font-size-xs); color: var(--text-3); background: var(--bg-1); border-block: 1px solid var(--border-subtle); cursor: pointer; user-select: none; font-family: var(--font-mono); position: sticky; left: 0; width: var(--pane-w, 100%); }
+.expand { display: flex; align-items: center; gap: 4px; padding: 1px 10px; min-height: 22px; font-size: var(--font-size-xs); color: var(--text-3); background: var(--bg-1); border-block: 1px solid var(--border-subtle); cursor: pointer; user-select: none; font-family: var(--font-mono); position: sticky; left: 0; width: 100cqw; }
 .expand:hover { color: var(--text-1); background: var(--bg-2); }
 .expand .gap-n { padding: 0 6px; }
 .gap-btn { font: inherit; color: var(--accent); background: none; border: none; padding: 1px 6px; border-radius: var(--radius-sm); cursor: pointer; }
