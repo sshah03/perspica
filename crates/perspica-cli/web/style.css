@@ -352,6 +352,10 @@ body.sidebar-collapsed #sidebar { display: none; }
 .code-link:focus-visible { outline: 2px solid var(--accent); border-radius: var(--radius-sm); }
 .ov-label { font-size: var(--font-size-h); font-weight: 500; color: var(--text-0); margin-bottom: 8px; }
 .ov-label .muted { font-size: var(--font-size-sm); font-weight: 400; margin-left: 2px; }
+.check-card .as-prompt { margin-top: 12px; }
+.prompt-items { display: grid; gap: 6px; max-height: 180px; overflow-y: auto; margin: 10px 0; }
+.prompt-items .check { display: flex; align-items: flex-start; gap: 8px; font-size: var(--font-size-sm); }
+#prompt-text { width: 100%; box-sizing: border-box; height: 240px; padding: 10px 12px; resize: vertical; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-0); color: var(--text-0); font: var(--font-size-sm)/1.5 var(--font-mono); }
 .focus { display: grid; gap: 10px; }
 .focus-bar { display: flex; height: 8px; border-radius: var(--radius-sm); overflow: hidden; background: var(--bg-2); max-width: 520px; gap: 2px; }
 .focus-bar .review { background: var(--accent); }

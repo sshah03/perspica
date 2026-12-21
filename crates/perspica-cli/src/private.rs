@@ -132,6 +132,11 @@ impl Private {
         items.retain(|i| self.keep(i));
     }
 
+    /// The notes that say nothing about the sessions.
+    pub fn notes(&self, items: &[String]) -> Vec<String> {
+        items.iter().filter(|i| self.keep(i)).cloned().collect()
+    }
+
     /// Cleans what a PR comment says.
     pub fn stamp(&self, s: &mut github::Stamp) {
         s.summary = s.summary.as_deref().map(|t| self.text(t)).filter(|t| !t.is_empty());

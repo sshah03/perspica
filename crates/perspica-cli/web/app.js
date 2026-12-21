@@ -544,6 +544,45 @@ function showFinding(id) {
     });
 }
 
+// --- Findings as a prompt ---
+/** One finding, with every place it's at, for the agent that will look into it. */
+function promptItem(x) {
+    if (x.key.startsWith('c:')) return `- A model's note, not verified. ${x.text}`;
+    const e = [...E.values()].find(e => e.kind === x.kind && e.text === x.text && (e.path === x.path || e.sites?.[0]?.file === x.path));
+    const sites = e?.sites?.length ? e.sites.map(s => ({ path: s.file, line: s.line, code: s.text })) : [{ path: x.path, line: x.line, code: x.code }];
+    return `- ${x.label}. ${x.text}\n` + sites.map(s => `  ${s.path}:${s.line}${s.code ? `  ${s.code.trim()}` : ''}`).join('\n');
+}
+
+function showPrompt() {
+    const { facts, notes } = checkItems();
+    // Notes that quote the agent sessions stay here.
+    const ok = S.data.copyable_concerns && new Set(S.data.copyable_concerns);
+    const items = [...facts, ...notes.filter(x => !ok || ok.has(x.text))].filter(x => !S.progress.checked[x.key]);
+    const src = S.data.source || {};
+    const what = [src.repo, src.label].filter(Boolean).join(', ');
+    const intro = `I'm reviewing a change${what ? ` (${what})` : ''}. Look into each item below in the code. Fix the ones that are real problems. For the ones that aren't, tell me why.`;
+    const blocks = items.map(promptItem);
+    const kept = notes.length && ok ? notes.filter(x => !ok.has(x.text)).length : 0;
+    showDialog({
+        title: 'Copy findings as a prompt',
+        body: `<p class="muted">For Claude Code, Codex or another agent. Nothing is sent from here.${kept ? ` ${kept} note${pl(kept)} that quote${kept === 1 ? 's' : ''} your agent sessions ${kept === 1 ? 'is' : 'are'} left out.` : ''}</p>
+            <div class="prompt-items">${items.map((x, i) => `<label class="check"><input type="checkbox" data-prompt="${i}" checked><span>${richText(x.text, false)}</span></label>`).join('')}</div>
+            <textarea id="prompt-text" aria-label="Prompt" spellcheck="false"></textarea>`,
+        actions: [{ label: 'Close' }, { label: 'Copy', primary: true, onClick: async () => {
+            try { await navigator.clipboard.writeText(document.getElementById('prompt-text').value); toast('Copied.'); } catch { toast('Clipboard unavailable'); }
+        } }],
+    });
+    const box = document.getElementById('prompt-text');
+    box.value = [intro, ...blocks].join('\n\n');
+    // Adding or leaving out an item keeps what was typed around it.
+    document.getElementById('dialog-body').onchange = e => {
+        const i = e.target.dataset?.prompt;
+        if (i === undefined) return;
+        const block = '\n\n' + blocks[i];
+        box.value = e.target.checked ? box.value.trimEnd() + block : box.value.replace(block, () => '');
+    };
+}
+
 /** The PR's title, or what's being compared when there isn't one. */
 function reviewTitle() {
     const d = S.data, label = d.source?.label || '';
@@ -638,6 +677,7 @@ function renderCheck() {
         ${group('Cleanup', 'left unused by this change', cleanup)}${cleanup.map(factRow).join('')}${cleanup.length ? '</div>' : ''}
         ${group('Model notes', 'unverified', sortedNotes, 'notes')}${shownNotes.map(noteRow).join('')}
             ${sortedNotes.length > NOTES_SHOWN ? `<button class="link-btn more" data-action="toggle-check">${S.checkOpen ? 'Show fewer' : `${sortedNotes.length - NOTES_SHOWN} more`}</button>` : ''}${sortedNotes.length ? '</div>' : ''}
+        ${open ? '<button class="plain-btn as-prompt" data-action="copy-prompt">Copy as a prompt…</button>' : ''}
     </div>`;
 }
 
@@ -1824,6 +1864,7 @@ async function runAnalysis({ model, depth, full }) {
         S.data.intent_groups = result.groups;
         S.data.summary = result.summary || S.data.summary;
         S.data.concerns = result.concerns || [];
+        S.data.copyable_concerns = result.copyable_concerns;
         S.data.llm_error = null;
         S.data.llm_model = result.model;
         S.data.llm_saved_at = null;
@@ -2795,6 +2836,7 @@ function setupListeners() {
             else if (act === 'mode-intent') setMode('intent');
             else if (act === 'mode-flow') setMode('flow');
             else if (act === 'toggle-check') { S.checkOpen = !S.checkOpen; renderOverview(); }
+            else if (act === 'copy-prompt') showPrompt();
             else if (act === 'toggle-asked') { S.askedOpen = !S.askedOpen; renderOverview(); }
             else if (act === 'tab-changes') { S.tab = 'changes'; renderSidebar(); if (isMobile()) document.body.classList.add('sidebar-open'); }
             else if (act === 'learn-start') startLearn();

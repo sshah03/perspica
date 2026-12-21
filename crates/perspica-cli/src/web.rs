@@ -174,6 +174,7 @@ async fn js_handler() -> impl IntoResponse {
 async fn api_handler(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
     let result = state.result.read().await;
     let mut v = serde_json::to_value(&*result).unwrap_or_default();
+    v["copyable_concerns"] = crate::private::Private::of(&result).notes(&result.concerns).into();
     drop(result);
     v["capabilities"] = capabilities(&state).await;
     // Answers given elsewhere, like in `perspica learn`, so the viewer can show them.
@@ -301,6 +302,7 @@ async fn analyze(state: Arc<AppState>, req: AnalyzeRequest) -> (StatusCode, Json
             (StatusCode::OK, Json(serde_json::json!({
                 "groups": d.groups,
                 "summary": d.summary,
+                "copyable_concerns": crate::private::Private::of(&result).notes(&d.concerns),
                 "concerns": d.concerns,
                 "tool_calls_made": d.tool_calls_made,
                 "iterations": d.iterations,
