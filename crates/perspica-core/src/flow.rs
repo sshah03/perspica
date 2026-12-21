@@ -157,349 +157,10 @@ impl<'a> Graph<'a> {
     }
 
     pub(crate) fn build(analyses: &'a [InternalAnalysis]) -> Graph<'a> {
-        let mut nodes = Vec::new();
-        for (fi, a) in analyses.iter().enumerate() {
-            let role = a.result.review.role;
-            if !a.result.review.parsed {
-                continue;
-            }
-            for (item, meta) in a.new_tree.items.iter().zip(&a.new_tree.meta) {
-                let text = span_text(&a.new_source, item.span().start_line, item.span().end_line);
-                let is_test = meta.is_test || role == FileRole::Test;
-                match item {
-                    SemanticItem::Import { .. } => {}
-                    SemanticItem::Class { name, methods, span, .. } => {
-                        // The type's body holds its methods' calls, so it takes their receiver bindings too.
-                        let mut binds = HashMap::new();
-                        let mut returns = HashMap::new();
-                        let mut declared = HashSet::new();
-                        for (k, m) in methods.iter().enumerate() {
-                            binds.extend(param_binds(m, meta.method_binds.get(k)));
-                            declared.extend(declared_of(m, meta.method_declared.get(k)));
-                            if let Some(r) = meta.method_returns.get(k) { returns.extend(r.iter().map(|(v, c)| (*v, *c))); }
-                        }
-                        nodes.push(Node { file: fi, name: name.clone(), kind: StepKind::Type, span: (span.start_line, span.end_line), refs: &meta.refs, calls: &meta.calls, binds, returns, declared, ret_type: None, is_test, unnamed: false, source_text: text });
-                        for (k, m) in methods.iter().enumerate() {
-                            let (Some(mname), Some(refs), Some(calls)) = (m.name(), meta.method_refs.get(k), meta.method_calls.get(k)) else { continue };
-                            let binds = param_binds(m, meta.method_binds.get(k));
-                            let s = m.span();
-                            nodes.push(Node {
-                                file: fi,
-                                name: format!("{name}.{mname}"),
-                                kind: StepKind::Function,
-                                span: (s.start_line, s.end_line),
-                                refs,
-                                calls,
-                                binds,
-                                returns: meta.method_returns.get(k).cloned().unwrap_or_default(),
-                                declared: declared_of(m, meta.method_declared.get(k)),
-                                // `-> Self` is the method's own type.
-                                ret_type: returned_type(m).map(|t| if t == ident_hash("Self") { ident_hash(bare_name(name)) } else { t }),
-                                is_test,
-                                unnamed: false,
-                                source_text: span_text(&a.new_source, s.start_line, s.end_line),
-                            });
-                        }
-                    }
-                    other => {
-                        let s = other.span();
-                        let mut binds = param_binds(other, Some(&meta.binds));
-                        // Go's receiver (`func (p *Program) flush()`) is the method's own type, like `self`.
-                        if let (Some(owner), Some(recv)) = (other.name().and_then(crate::cross_file::owner_of), go_receiver(text)) {
-                            if a.path.ends_with(".go") { binds.insert(ident_hash(recv), ident_hash(owner)); }
-                        }
-                        nodes.push(Node {
-                            file: fi,
-                            name: other.name().map(str::to_string).unwrap_or_default(),
-                            kind: match other {
-                                SemanticItem::Function { .. } => StepKind::Function,
-                                SemanticItem::TypeDef { .. } => StepKind::Type,
-                                _ => StepKind::Other,
-                            },
-                            span: (s.start_line, s.end_line),
-                            refs: &meta.refs,
-                            calls: &meta.calls,
-                            binds,
-                            returns: meta.returns.clone(),
-                            declared: declared_of(other, Some(&meta.declared)),
-                            ret_type: returned_type(other),
-                            is_test,
-                            unnamed: other.name().is_none(),
-                            source_text: text,
-                        });
-                    }
-                }
-            }
-        }
-
-        let mut by_name: HashMap<u64, Vec<usize>> = HashMap::new();
-        for (i, n) in nodes.iter().enumerate() {
-            // One- and two-letter names (`p`, `ok`) collide with locals everywhere.
-            if !n.unnamed && !n.is_test {
-                by_name.entry(ident_hash(bare_name(&n.name))).or_default().push(i);
-            }
-        }
-        // A function in another file is only reachable if the caller's file names
-        // that file's module (an import, `mod`, `crate::x::`, `from './x'` …).
-        let module_of: Vec<String> = analyses.iter().map(|a| module_name(&a.path)).collect();
-        let sees = |caller: usize, callee: usize| -> bool {
-            caller == callee || {
-                let m = &module_of[callee];
-                !m.is_empty() && crate::classify::contains_identifier(&analyses[caller].new_source, m)
-            }
-        };
-        // Naming the callee's type (`ignore::WalkBuilder`) is as good as naming its module.
-        // Once per file and type: the scan reads the caller's whole source.
-        let named_types: std::cell::RefCell<HashMap<(usize, &str), bool>> = Default::default();
-        let sees_type = |caller: usize, callee: usize| -> bool {
-            crate::cross_file::owner_of(&nodes[callee].name).is_some_and(|o| {
-                *named_types.borrow_mut().entry((caller, o)).or_insert_with(|| crate::classify::contains_identifier(&analyses[caller].new_source, o))
-            })
-        };
-        // The directory a file is in, for telling same-named methods apart.
-        let dir_of = |file: usize| analyses[file].path.rsplit('/').nth(1).unwrap_or("");
-        let owner_hash = |d: usize| crate::cross_file::owner_of(&nodes[d].name).map(ident_hash);
-        let module_hash: Vec<u64> = module_of.iter().map(|m| ident_hash(m)).collect();
-        // Field types per type, from every type definition in the change: (type, field) → field's type,
-        // or None when same-named types disagree.
-        let mut field_types: HashMap<(u64, u64), Option<u64>> = HashMap::new();
-        for a in analyses.iter().filter(|a| a.result.review.parsed) {
-            for item in &a.new_tree.items {
-                if let SemanticItem::Class { name, fields, .. } = item {
-                    for f in fields {
-                        if let Some(t) = f.type_annotation.as_deref().and_then(type_name) {
-                            let slot = field_types.entry((ident_hash(bare_name(name)), ident_hash(&f.name))).or_insert(Some(t));
-                            if *slot != Some(t) { *slot = None; }
-                        }
-                    }
-                }
-            }
-        }
-        // Each type's parents, as its header names them: `class A(B):`, `class A extends B`, `impl T for A`.
-        let mut parents: HashMap<u64, HashSet<u64>> = HashMap::new();
-        for n in nodes.iter().filter(|n| n.kind == StepKind::Type) {
-            let own = bare_name(&n.name);
-            let header = n.source_text.lines().next().unwrap_or("");
-            let named = header.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| capitalized_word(w) && *w != own);
-            parents.entry(ident_hash(own)).or_default().extend(named.map(ident_hash));
-        }
-        // Whether `t` is `root` or descends from it.
-        let descends = |t: u64, root: u64| -> bool {
-            let (mut stack, mut seen) = (vec![t], HashSet::new());
-            while let Some(x) = stack.pop() {
-                if x == root { return true; }
-                if seen.insert(x) { if let Some(ps) = parents.get(&x) { stack.extend(ps.iter().copied()); } }
-            }
-            false
-        };
-        let builtin: HashSet<u64> = BUILTIN_METHODS.iter().map(|m| ident_hash(m)).collect();
-        let interface_methods: HashSet<u64> = INTERFACE_METHODS.iter().map(|m| ident_hash(m)).collect();
-        let short = |d: usize| bare_name(&nodes[d].name).chars().count() < MIN_NAME_LEN;
-        let known_owners: HashSet<u64> = (0..nodes.len()).filter_map(owner_hash).collect();
-        // Among same-named candidates: the ones whose type the caller names, then the
-        // ones in its directory, then its own file.
-        let narrow = |n: &Node, cands: Vec<usize>| -> Vec<usize> {
-            let mut cands = cands;
-            if cands.len() > 1 {
-                let owned: Vec<usize> = cands.iter().copied().filter(|&d| owner_hash(d).is_some_and(|o| n.refs.contains(&o))).collect();
-                if !owned.is_empty() && owned.len() < cands.len() { cands = owned; }
-            }
-            if cands.len() > 1 {
-                let near: Vec<usize> = cands.iter().copied().filter(|&d| dir_of(nodes[d].file) == dir_of(n.file)).collect();
-                if !near.is_empty() && near.len() < cands.len() { cands = near; }
-            }
-            prefer_local(&cands, &nodes, n.file)
-        };
-        // The one type the functions a call can mean all return, if the graph knows it.
-        let returned_by = |binds: &HashMap<u64, u64>, my_owner: Option<u64>, rc: &CallRef| -> Option<u64> {
-            let defs = by_name.get(&rc.name)?;
-            let receiver = |q: u64| binds.get(&q).copied().filter(|t| known_owners.contains(t)).unwrap_or(q);
-            let types: HashSet<u64> = defs.iter().copied()
-                .filter(|&d| nodes[d].kind == StepKind::Function)
-                .filter(|&d| match rc.qualifier {
-                    Qualifier::SelfType => owner_hash(d).is_some() && owner_hash(d) == my_owner,
-                    Qualifier::Named(q) | Qualifier::Path(q) => owner_hash(d) == Some(receiver(q)) || (owner_hash(d).is_none() && module_hash[nodes[d].file] == q),
-                    Qualifier::Constructed(t, _) => owner_hash(d) == Some(t),
-                    Qualifier::None => owner_hash(d).is_none(),
-                    _ => false,
-                })
-                .filter_map(|d| nodes[d].ret_type)
-                .collect();
-            if types.len() != 1 { return None; }
-            types.into_iter().next().filter(|t| known_owners.contains(t))
-        };
-        // `self.p = Parser(…)` / `self.p = self.make()`: a field the class doesn't declare
-        // takes the type it's assigned; assignments that disagree cancel out.
-        let type_names: HashSet<u64> = nodes.iter().filter(|n| n.kind == StepKind::Type).map(|n| ident_hash(bare_name(&n.name))).collect();
-        // Aliases the change defines: `type AnyApi = Api<any>` (TS, Rust, Scala, Go `type A = B`).
-        let aliases: HashMap<u64, u64> = nodes.iter().filter(|n| n.kind == StepKind::Type)
-            .filter_map(|n| alias_target(n.source_text).map(|t| (ident_hash(bare_name(&n.name)), t)))
-            .filter(|(a, t)| a != t)
-            .collect();
-        let unalias = |t: u64| -> u64 { let mut t = t; for _ in 0..3 { match aliases.get(&t) { Some(&u) => t = u, None => break } } t };
-        let no_binds = HashMap::new();
-        let mut assigned: HashMap<(u64, u64), Option<u64>> = HashMap::new();
-        for a in analyses.iter().filter(|a| a.result.review.parsed) {
-            for (item, meta) in a.new_tree.items.iter().zip(&a.new_tree.meta) {
-                let SemanticItem::Class { name, .. } = item else { continue };
-                let owner = ident_hash(bare_name(name));
-                for (&f, rc) in meta.method_self_fields.iter().flatten() {
-                    let constructed = rc.qualifier == Qualifier::None && type_names.contains(&rc.name);
-                    let Some(t) = (if constructed { Some(rc.name) } else { returned_by(&no_binds, Some(owner), rc) }) else { continue };
-                    let slot = assigned.entry((owner, f)).or_insert(Some(t));
-                    if *slot != Some(t) { *slot = None; }
-                }
-            }
-        }
-        for (k, v) in assigned { field_types.entry(k).or_insert(v); }
-        let typed_fields: HashSet<u64> = field_types.keys().map(|&(t, _)| t).collect();
-        // Each type's constructor methods: Python's `__init__`, JavaScript's `constructor`.
-        let mut constructors: HashMap<u64, Vec<usize>> = HashMap::new();
-        for (i, n) in nodes.iter().enumerate() {
-            if n.kind == StepKind::Function && matches!(bare_name(&n.name), "__init__" | "constructor" | "__construct") {
-                if let Some(o) = owner_hash(i) { constructors.entry(o).or_default().push(i); }
-            }
-        }
-        let out: Vec<Vec<usize>> = nodes.iter().enumerate().map(|(i, n)| {
-            // A type's own body (`self.` in a class) belongs to the type itself.
-            let my_owner = if n.kind == StepKind::Type { Some(ident_hash(bare_name(&n.name))) } else { crate::cross_file::owner_of(&n.name).map(ident_hash) };
-            let mut targets: Vec<usize> = Vec::new();
-            // Calls resolve to functions. A qualifier that names the callee's type (or the
-            // caller's own type via `self`) settles it outright, however common the name.
-            // Scala and Ruby call methods without parentheses (`x.size`, `total`).
-            let member_calls = analyses[n.file].path.ends_with(".scala") || crate::Language::from_path(&analyses[n.file].path) == crate::Language::Ruby;
-            // Rust and Go can't call a method without a receiver: a bare `name(` is a free function.
-            let bare_is_free = analyses[n.file].path.ends_with(".rs") || analyses[n.file].path.ends_with(".go");
-            // Where a field can't share a method's name, `self.name` with no call is the method itself.
-            let dynamic = [".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"].iter().any(|e| analyses[n.file].path.ends_with(e));
-            let self_values = dynamic;
-            for call in n.calls {
-                // `x.Foo(…).go(` where Foo isn't a type here: the chain is x's, as if Foo were any method.
-                let call = &match call.qualifier {
-                    Qualifier::Constructed(t, root) if root != 0 && !known_owners.contains(&unalias(t)) => CallRef { qualifier: Qualifier::Named(root), ..*call },
-                    _ => *call,
-                };
-                // Without arguments, only a function passed as a value: `f(g)`, `Type::name`, `self.name`.
-                let value = !call.parens && !member_calls;
-                if value && !matches!(call.qualifier, Qualifier::None | Qualifier::Path(_)) && !(self_values && call.qualifier == Qualifier::SelfType) { continue; }
-                // `Foo(…)` / `new Foo(…)` runs Foo's constructor (`__init__`, `constructor`).
-                if call.parens && matches!(call.qualifier, Qualifier::None | Qualifier::Named(_)) {
-                    if let Some(cs) = constructors.get(&call.name) {
-                        targets.extend(narrow(n, cs.clone()).into_iter().filter(|&t| sees(n.file, nodes[t].file) || sees_type(n.file, t)));
-                    }
-                }
-                let Some(defs) = by_name.get(&call.name) else { continue };
-                let funcs: Vec<usize> = defs.iter().copied().filter(|&d| nodes[d].kind == StepKind::Function).collect();
-                if funcs.is_empty() { continue; }
-                let mut bound = false;
-                let exact: Vec<usize> = match call.qualifier {
-                    Qualifier::SelfType => funcs.iter().copied().filter(|&d| owner_hash(d).is_some() && owner_hash(d) == my_owner).collect(),
-                    Qualifier::Named(q) | Qualifier::Path(q) | Qualifier::Field(q) | Qualifier::Member(_, q) => {
-                        // `b.go(` where `b` is known to be a B is `B.go(`: from `b: B`, `b = B::new()`, or
-                        // `b = make_b()` where make_b returns a B. `self.f.go(` and `a.f.go(` go through
-                        // f's declared type. A declared type the change doesn't define means the call
-                        // leaves the change: nothing here is its target.
-                        let known = |t: u64| known_owners.contains(&t);
-                        // A struct the change declares, with or without methods, has known fields;
-                        // an alias the change declares stands for its target.
-                        let base = |a: u64| n.binds.get(&a).map(|&t| unalias(t)).filter(|&t| known(t) || typed_fields.contains(&t));
-                        let declared_type: Option<Option<u64>> = match call.qualifier {
-                            Qualifier::Field(f) => my_owner.and_then(|o| field_types.get(&(o, f)).copied()),
-                            Qualifier::Member(a, f) => base(a).and_then(|o| field_types.get(&(o, f)).copied()),
-                            Qualifier::Named(_) if n.declared.contains(&q) => Some(n.binds.get(&q).copied()),
-                            _ => None,
-                        }.map(|t| t.map(unalias));
-                        // A declared type with no methods here (outside the change, or an interface the
-                        // change declares) puts the call outside what the change shows.
-                        if matches!(declared_type, Some(Some(t)) if !known(t)) { continue; }
-                        let ty = match call.qualifier {
-                            Qualifier::Field(_) | Qualifier::Member(..) => declared_type.flatten(),
-                            Qualifier::Named(_) => base(q).or_else(|| n.returns.get(&q).and_then(|rc| returned_by(&n.binds, my_owner, rc))),
-                            _ => n.binds.get(&q).copied(),
-                        };
-                        let q = match ty { Some(t) if known_owners.contains(&t) => { bound = true; t } _ => q };
-                        let by_owner: Vec<usize> = funcs.iter().copied().filter(|&d| owner_hash(d) == Some(q)).collect();
-                        if by_owner.is_empty() { funcs.iter().copied().filter(|&d| owner_hash(d).is_none() && module_hash[nodes[d].file] == q).collect() } else { by_owner }
-                    }
-                    // Unqualified: a free function, a method of the caller's own type, or a constructor (`new Foo(`).
-                    Qualifier::None if value => funcs.iter().copied().filter(|&d| owner_hash(d).is_none()).collect(),
-                    Qualifier::None => funcs.iter().copied().filter(|&d| owner_hash(d).is_none() || (!bare_is_free && owner_hash(d) == my_owner)
-                        || crate::cross_file::owner_of(&nodes[d].name) == Some(bare_name(&nodes[d].name))).collect(),
-                    // `Foo(…).go(`: Foo's go, if Foo is a type here; otherwise like any unknown receiver.
-                    Qualifier::Constructed(t, _) => {
-                        let t = unalias(t);
-                        if known_owners.contains(&t) { bound = true; funcs.iter().copied().filter(|&d| owner_hash(d) == Some(t)).collect() } else { vec![] }
-                    }
-                    Qualifier::Unknown => vec![],
-                };
-                // Only a qualifier that names the type settles a call beyond the import gate.
-                let named = !matches!(call.qualifier, Qualifier::None | Qualifier::Unknown);
-                // A receiver of unknown type calling a built-in container method: the built-in.
-                let untyped = exact.is_empty() && !bound && matches!(call.qualifier, Qualifier::Named(_) | Qualifier::Field(_) | Qualifier::Member(..) | Qualifier::Unknown | Qualifier::Constructed(..));
-                if untyped && (if dynamic { builtin.contains(&call.name) } else { interface_methods.contains(&call.name) }) { continue; }
-                // A path, or a receiver whose type is known, that resolves to nothing stays unresolved.
-                // An unknown receiver may still be any same-named method, but never a free function.
-                // A call on a result (`f().g(`) can only be a method; `x.g(` may also be a namespaced free function.
-                let (cands, settled) = if !exact.is_empty() { (exact, named) }
-                    else if bound || matches!(call.qualifier, Qualifier::None | Qualifier::Path(_)) { (vec![], false) }
-                    else if matches!(call.qualifier, Qualifier::Unknown | Qualifier::Constructed(..)) { (funcs.into_iter().filter(|&d| owner_hash(d).is_some()).collect(), false) }
-                    else { (funcs, false) };
-                if cands.is_empty() || (!settled && (cands.len() > MAX_DEFS_PER_NAME || short(cands[0]))) { continue; }
-                let picked: Vec<usize> = narrow(n, cands).into_iter().filter(|&t| settled || sees(n.file, nodes[t].file) || sees_type(n.file, t)).collect();
-                // A receiver of unknown type with same-named methods left on unrelated types is a
-                // guess either way. On one hierarchy (`param.get_default(` on Parameter and its
-                // subclass Option) it is whichever override runs.
-                let guessed = !settled && matches!(call.qualifier, Qualifier::Named(_) | Qualifier::Field(_) | Qualifier::Member(..) | Qualifier::Unknown | Qualifier::Constructed(..));
-                if guessed {
-                    let owners: Vec<Option<u64>> = picked.iter().map(|&t| owner_hash(t)).collect::<HashSet<_>>().into_iter().collect();
-                    let one_hierarchy = owners.iter().all(Option::is_some)
-                        && owners.iter().flatten().any(|&root| owners.iter().flatten().all(|&o| descends(o, root)));
-                    if owners.len() > 1 && !one_hierarchy { continue; }
-                }
-                targets.extend(picked);
-            }
-            // Types and values are reached by any mention of their name.
-            for h in n.refs {
-                let Some(defs) = by_name.get(h) else { continue };
-                let others: Vec<usize> = defs.iter().copied().filter(|&d| nodes[d].kind != StepKind::Function && !short(d)).collect();
-                if others.is_empty() || others.len() > MAX_DEFS_PER_NAME { continue; }
-                targets.extend(narrow(n, others).into_iter().filter(|&t| sees(n.file, nodes[t].file)));
-            }
-            targets.retain(|&t| t != i && !contains(&nodes[i], &nodes[t]));
-            targets.sort_unstable();
-            targets.dedup();
-            targets
-        }).collect();
-
-        // Entries → the most specific node containing their new-side location.
-        let mut entries = vec![Vec::new(); nodes.len()];
-        for (fi, a) in analyses.iter().enumerate() {
-            for (id, loc) in changed_locations(a) {
-                let best = nodes.iter().enumerate()
-                    .filter(|(_, n)| n.file == fi && n.span.0 <= loc.line_start && loc.line_start <= n.span.1)
-                    .min_by_key(|(_, n)| n.span.1 - n.span.0)
-                    .map(|(i, _)| i);
-                if let Some(i) = best {
-                    if !entries[i].contains(&id) {
-                        entries[i].push(id);
-                    }
-                }
-            }
-        }
-        // A class added whole is one entry, at its first line, so its methods get none of their own. They're
-        // as new as the class, so they count as changed too, with its entry. Calls to them then show in the
-        // reading order, and tests that reach them in test reach.
-        let mut inherited = HashSet::new();
-        for (t, tn) in nodes.iter().enumerate() {
-            let added: Vec<ManifestEntryId> = entries[t].iter().copied().filter(|&id| is_added_type(&analyses[tn.file], id)).collect();
-            if added.is_empty() { continue; }
-            for (m, mn) in nodes.iter().enumerate() {
-                if m != t && mn.kind == StepKind::Function && entries[m].is_empty() && contains(tn, mn) {
-                    entries[m] = added.clone();
-                    inherited.insert(m);
-                }
-            }
-        }
+        let nodes = collect_nodes(analyses);
+        let resolver = Resolver::new(analyses, &nodes);
+        let out = (0..nodes.len()).map(|i| resolver.targets(i)).collect();
+        let (entries, inherited) = place_entries(analyses, &nodes);
         Graph { nodes, out, entries, inherited }
     }
 
@@ -710,6 +371,468 @@ impl<'a> Graph<'a> {
         }
         out
     }
+}
+
+/// Every function, method, type and top-level statement in the new version of the changed files.
+fn collect_nodes(analyses: &[InternalAnalysis]) -> Vec<Node<'_>> {
+    let mut nodes = Vec::new();
+    for (fi, a) in analyses.iter().enumerate() {
+        let role = a.result.review.role;
+        if !a.result.review.parsed {
+            continue;
+        }
+        for (item, meta) in a.new_tree.items.iter().zip(&a.new_tree.meta) {
+            let text = span_text(&a.new_source, item.span().start_line, item.span().end_line);
+            let is_test = meta.is_test || role == FileRole::Test;
+            match item {
+                SemanticItem::Import { .. } => {}
+                SemanticItem::Class { name, methods, span, .. } => {
+                    // The type's body holds its methods' calls, so it takes their receiver bindings too.
+                    let mut binds = HashMap::new();
+                    let mut returns = HashMap::new();
+                    let mut declared = HashSet::new();
+                    for (k, m) in methods.iter().enumerate() {
+                        binds.extend(param_binds(m, meta.method_binds.get(k)));
+                        declared.extend(declared_of(m, meta.method_declared.get(k)));
+                        if let Some(r) = meta.method_returns.get(k) { returns.extend(r.iter().map(|(v, c)| (*v, *c))); }
+                    }
+                    nodes.push(Node { file: fi, name: name.clone(), kind: StepKind::Type, span: (span.start_line, span.end_line), refs: &meta.refs, calls: &meta.calls, binds, returns, declared, ret_type: None, is_test, unnamed: false, source_text: text });
+                    for (k, m) in methods.iter().enumerate() {
+                        let (Some(mname), Some(refs), Some(calls)) = (m.name(), meta.method_refs.get(k), meta.method_calls.get(k)) else { continue };
+                        let binds = param_binds(m, meta.method_binds.get(k));
+                        let s = m.span();
+                        nodes.push(Node {
+                            file: fi,
+                            name: format!("{name}.{mname}"),
+                            kind: StepKind::Function,
+                            span: (s.start_line, s.end_line),
+                            refs,
+                            calls,
+                            binds,
+                            returns: meta.method_returns.get(k).cloned().unwrap_or_default(),
+                            declared: declared_of(m, meta.method_declared.get(k)),
+                            // `-> Self` is the method's own type.
+                            ret_type: returned_type(m).map(|t| if t == ident_hash("Self") { ident_hash(bare_name(name)) } else { t }),
+                            is_test,
+                            unnamed: false,
+                            source_text: span_text(&a.new_source, s.start_line, s.end_line),
+                        });
+                    }
+                }
+                other => {
+                    let s = other.span();
+                    let mut binds = param_binds(other, Some(&meta.binds));
+                    // Go's receiver (`func (p *Program) flush()`) is the method's own type, like `self`.
+                    if let (Some(owner), Some(recv)) = (other.name().and_then(crate::cross_file::owner_of), go_receiver(text)) {
+                        if a.path.ends_with(".go") { binds.insert(ident_hash(recv), ident_hash(owner)); }
+                    }
+                    nodes.push(Node {
+                        file: fi,
+                        name: other.name().map(str::to_string).unwrap_or_default(),
+                        kind: match other {
+                            SemanticItem::Function { .. } => StepKind::Function,
+                            SemanticItem::TypeDef { .. } => StepKind::Type,
+                            _ => StepKind::Other,
+                        },
+                        span: (s.start_line, s.end_line),
+                        refs: &meta.refs,
+                        calls: &meta.calls,
+                        binds,
+                        returns: meta.returns.clone(),
+                        declared: declared_of(other, Some(&meta.declared)),
+                        ret_type: returned_type(other),
+                        is_test,
+                        unnamed: other.name().is_none(),
+                        source_text: text,
+                    });
+                }
+            }
+        }
+    }
+    nodes
+}
+
+/// Which node each changed entry is in, and the methods that count as changed because their class was added whole.
+fn place_entries(analyses: &[InternalAnalysis], nodes: &[Node]) -> (Vec<Vec<ManifestEntryId>>, HashSet<usize>) {
+    // Entries → the most specific node containing their new-side location.
+    let mut entries = vec![Vec::new(); nodes.len()];
+    for (fi, a) in analyses.iter().enumerate() {
+        for (id, loc) in changed_locations(a) {
+            let best = nodes.iter().enumerate()
+                .filter(|(_, n)| n.file == fi && n.span.0 <= loc.line_start && loc.line_start <= n.span.1)
+                .min_by_key(|(_, n)| n.span.1 - n.span.0)
+                .map(|(i, _)| i);
+            if let Some(i) = best {
+                if !entries[i].contains(&id) {
+                    entries[i].push(id);
+                }
+            }
+        }
+    }
+    // A class added whole is one entry, at its first line, so its methods get none of their own. They're
+    // as new as the class, so they count as changed too, with its entry. Calls to them then show in the
+    // reading order, and tests that reach them in test reach.
+    let mut inherited = HashSet::new();
+    for (t, tn) in nodes.iter().enumerate() {
+        let added: Vec<ManifestEntryId> = entries[t].iter().copied().filter(|&id| is_added_type(&analyses[tn.file], id)).collect();
+        if added.is_empty() { continue; }
+        for (m, mn) in nodes.iter().enumerate() {
+            if m != t && mn.kind == StepKind::Function && entries[m].is_empty() && contains(tn, mn) {
+                entries[m] = added.clone();
+                inherited.insert(m);
+            }
+        }
+    }
+    (entries, inherited)
+}
+
+/// Works out what each node's calls and mentions refer to, by name and by what's known about types.
+struct Resolver<'n, 'a> {
+    analyses: &'a [InternalAnalysis],
+    nodes: &'n [Node<'a>],
+    /// Nodes that can be referred to, by the hash of their bare name.
+    by_name: HashMap<u64, Vec<usize>>,
+    /// Each file's module name, and its hash.
+    module_of: Vec<String>,
+    module_hash: Vec<u64>,
+    /// Whether a file names a type, kept because the scan reads the file's whole source.
+    named_types: std::cell::RefCell<HashMap<(usize, &'n str), bool>>,
+    /// (type, field) → the field's type, or None when same-named types disagree.
+    field_types: HashMap<(u64, u64), Option<u64>>,
+    /// Types with at least one known field.
+    typed_fields: HashSet<u64>,
+    /// Types that have methods here.
+    known_owners: HashSet<u64>,
+    /// Each type's parents, as its header names them.
+    parents: HashMap<u64, HashSet<u64>>,
+    /// Aliases the change defines: `type AnyApi = Api<any>` (TS, Rust, Scala, Go `type A = B`).
+    aliases: HashMap<u64, u64>,
+    /// Each type's constructor methods: Python's `__init__`, JavaScript's `constructor`.
+    constructors: HashMap<u64, Vec<usize>>,
+    builtin: HashSet<u64>,
+    interface_methods: HashSet<u64>,
+}
+
+/// How calls are written in the caller's language.
+struct CallStyle {
+    /// Scala and Ruby call methods without parentheses (`x.size`, `total`).
+    member_calls: bool,
+    /// Rust and Go can't call a method without a receiver: a bare `name(` is a free function.
+    bare_is_free: bool,
+    /// Where a field can't share a method's name, `self.name` with no call is the method itself.
+    dynamic: bool,
+}
+
+impl CallStyle {
+    fn of(path: &str) -> CallStyle {
+        CallStyle {
+            member_calls: path.ends_with(".scala") || crate::Language::from_path(path) == crate::Language::Ruby,
+            bare_is_free: path.ends_with(".rs") || path.ends_with(".go"),
+            dynamic: [".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"].iter().any(|e| path.ends_with(e)),
+        }
+    }
+}
+
+/// What a call's receiver turned out to be.
+enum Receiver {
+    /// Its type, or the name as written when the type isn't known.
+    Known(u64),
+    Unknown(u64),
+    /// Its type is declared and has no methods here, so the call leaves the change.
+    Outside,
+}
+
+impl<'n, 'a> Resolver<'n, 'a> {
+    fn new(analyses: &'a [InternalAnalysis], nodes: &'n [Node<'a>]) -> Self {
+        let mut by_name: HashMap<u64, Vec<usize>> = HashMap::new();
+        for (i, n) in nodes.iter().enumerate() {
+            // One- and two-letter names (`p`, `ok`) collide with locals everywhere.
+            if !n.unnamed && !n.is_test {
+                by_name.entry(ident_hash(bare_name(&n.name))).or_default().push(i);
+            }
+        }
+        let module_of: Vec<String> = analyses.iter().map(|a| module_name(&a.path)).collect();
+        let mut r = Resolver {
+            analyses,
+            nodes,
+            by_name,
+            module_hash: module_of.iter().map(|m| ident_hash(m)).collect(),
+            module_of,
+            named_types: Default::default(),
+            field_types: declared_fields(analyses),
+            typed_fields: HashSet::new(),
+            known_owners: HashSet::new(),
+            parents: type_parents(nodes),
+            aliases: nodes.iter().filter(|n| n.kind == StepKind::Type)
+                .filter_map(|n| alias_target(n.source_text).map(|t| (ident_hash(bare_name(&n.name)), t)))
+                .filter(|(a, t)| a != t)
+                .collect(),
+            constructors: HashMap::new(),
+            builtin: BUILTIN_METHODS.iter().map(|m| ident_hash(m)).collect(),
+            interface_methods: INTERFACE_METHODS.iter().map(|m| ident_hash(m)).collect(),
+        };
+        r.known_owners = (0..nodes.len()).filter_map(|d| r.owner(d)).collect();
+        for (k, v) in r.assigned_fields() { r.field_types.entry(k).or_insert(v); }
+        r.typed_fields = r.field_types.keys().map(|&(t, _)| t).collect();
+        for (i, n) in nodes.iter().enumerate() {
+            if n.kind == StepKind::Function && matches!(bare_name(&n.name), "__init__" | "constructor" | "__construct") {
+                if let Some(o) = r.owner(i) { r.constructors.entry(o).or_default().push(i); }
+            }
+        }
+        r
+    }
+
+    /// The type a method belongs to.
+    fn owner(&self, d: usize) -> Option<u64> {
+        crate::cross_file::owner_of(&self.nodes[d].name).map(ident_hash)
+    }
+
+    fn is_short(&self, d: usize) -> bool {
+        bare_name(&self.nodes[d].name).chars().count() < MIN_NAME_LEN
+    }
+
+    /// The directory a file is in, for telling same-named methods apart.
+    fn dir(&self, file: usize) -> &str {
+        self.analyses[file].path.rsplit('/').nth(1).unwrap_or("")
+    }
+
+    /// A function in another file is only reachable if the caller's file names
+    /// that file's module (an import, `mod`, `crate::x::`, `from './x'` …).
+    fn sees_file(&self, caller: usize, callee: usize) -> bool {
+        caller == callee || {
+            let m = &self.module_of[callee];
+            !m.is_empty() && crate::classify::contains_identifier(&self.analyses[caller].new_source, m)
+        }
+    }
+
+    /// Naming the callee's type (`ignore::WalkBuilder`) is as good as naming its module.
+    fn sees(&self, caller: usize, callee: usize) -> bool {
+        self.sees_file(caller, self.nodes[callee].file) || crate::cross_file::owner_of(&self.nodes[callee].name).is_some_and(|o| {
+            *self.named_types.borrow_mut().entry((caller, o)).or_insert_with(|| crate::classify::contains_identifier(&self.analyses[caller].new_source, o))
+        })
+    }
+
+    /// Whether `t` is `root` or descends from it.
+    fn descends(&self, t: u64, root: u64) -> bool {
+        let (mut stack, mut seen) = (vec![t], HashSet::new());
+        while let Some(x) = stack.pop() {
+            if x == root { return true; }
+            if seen.insert(x) { if let Some(ps) = self.parents.get(&x) { stack.extend(ps.iter().copied()); } }
+        }
+        false
+    }
+
+    fn unalias(&self, mut t: u64) -> u64 {
+        for _ in 0..3 { match self.aliases.get(&t) { Some(&u) => t = u, None => break } }
+        t
+    }
+
+    /// Among same-named candidates: the ones whose type the caller names, then the
+    /// ones in its directory, then its own file.
+    fn narrow(&self, n: &Node, mut cands: Vec<usize>) -> Vec<usize> {
+        if cands.len() > 1 {
+            let owned: Vec<usize> = cands.iter().copied().filter(|&d| self.owner(d).is_some_and(|o| n.refs.contains(&o))).collect();
+            if !owned.is_empty() && owned.len() < cands.len() { cands = owned; }
+        }
+        if cands.len() > 1 {
+            let near: Vec<usize> = cands.iter().copied().filter(|&d| self.dir(self.nodes[d].file) == self.dir(n.file)).collect();
+            if !near.is_empty() && near.len() < cands.len() { cands = near; }
+        }
+        prefer_local(&cands, self.nodes, n.file)
+    }
+
+    /// The one type the functions a call can mean all return, if the graph knows it.
+    fn returned_by(&self, binds: &HashMap<u64, u64>, my_owner: Option<u64>, rc: &CallRef) -> Option<u64> {
+        let defs = self.by_name.get(&rc.name)?;
+        let receiver = |q: u64| binds.get(&q).copied().filter(|t| self.known_owners.contains(t)).unwrap_or(q);
+        let types: HashSet<u64> = defs.iter().copied()
+            .filter(|&d| self.nodes[d].kind == StepKind::Function)
+            .filter(|&d| match rc.qualifier {
+                Qualifier::SelfType => self.owner(d).is_some() && self.owner(d) == my_owner,
+                Qualifier::Named(q) | Qualifier::Path(q) => self.owner(d) == Some(receiver(q)) || (self.owner(d).is_none() && self.module_hash[self.nodes[d].file] == q),
+                Qualifier::Constructed(t, _) => self.owner(d) == Some(t),
+                Qualifier::None => self.owner(d).is_none(),
+                _ => false,
+            })
+            .filter_map(|d| self.nodes[d].ret_type)
+            .collect();
+        if types.len() != 1 { return None; }
+        types.into_iter().next().filter(|t| self.known_owners.contains(t))
+    }
+
+    /// `self.p = Parser(…)` / `self.p = self.make()`: a field the class doesn't declare
+    /// takes the type it's assigned; assignments that disagree cancel out.
+    fn assigned_fields(&self) -> HashMap<(u64, u64), Option<u64>> {
+        let type_names: HashSet<u64> = self.nodes.iter().filter(|n| n.kind == StepKind::Type).map(|n| ident_hash(bare_name(&n.name))).collect();
+        let no_binds = HashMap::new();
+        let mut assigned: HashMap<(u64, u64), Option<u64>> = HashMap::new();
+        for a in self.analyses.iter().filter(|a| a.result.review.parsed) {
+            for (item, meta) in a.new_tree.items.iter().zip(&a.new_tree.meta) {
+                let SemanticItem::Class { name, .. } = item else { continue };
+                let owner = ident_hash(bare_name(name));
+                for (&f, rc) in meta.method_self_fields.iter().flatten() {
+                    let constructed = rc.qualifier == Qualifier::None && type_names.contains(&rc.name);
+                    let Some(t) = (if constructed { Some(rc.name) } else { self.returned_by(&no_binds, Some(owner), rc) }) else { continue };
+                    let slot = assigned.entry((owner, f)).or_insert(Some(t));
+                    if *slot != Some(t) { *slot = None; }
+                }
+            }
+        }
+        assigned
+    }
+
+    /// The nodes that node `i` refers to.
+    fn targets(&self, i: usize) -> Vec<usize> {
+        let n = &self.nodes[i];
+        // A type's own body (`self.` in a class) belongs to the type itself.
+        let my_owner = if n.kind == StepKind::Type { Some(ident_hash(bare_name(&n.name))) } else { self.owner(i) };
+        let style = CallStyle::of(&self.analyses[n.file].path);
+        let mut targets: Vec<usize> = Vec::new();
+        for call in n.calls {
+            self.resolve_call(n, my_owner, &style, call, &mut targets);
+        }
+        // Types and values are reached by any mention of their name.
+        for h in n.refs {
+            let Some(defs) = self.by_name.get(h) else { continue };
+            let others: Vec<usize> = defs.iter().copied().filter(|&d| self.nodes[d].kind != StepKind::Function && !self.is_short(d)).collect();
+            if others.is_empty() || others.len() > MAX_DEFS_PER_NAME { continue; }
+            targets.extend(self.narrow(n, others).into_iter().filter(|&t| self.sees_file(n.file, self.nodes[t].file)));
+        }
+        targets.retain(|&t| t != i && !contains(&self.nodes[i], &self.nodes[t]));
+        targets.sort_unstable();
+        targets.dedup();
+        targets
+    }
+
+    /// Calls resolve to functions. A qualifier that names the callee's type (or the
+    /// caller's own type via `self`) settles it outright, however common the name.
+    fn resolve_call(&self, n: &Node, my_owner: Option<u64>, style: &CallStyle, call: &CallRef, targets: &mut Vec<usize>) {
+        // `x.Foo(…).go(` where Foo isn't a type here: the chain is x's, as if Foo were any method.
+        let call = &match call.qualifier {
+            Qualifier::Constructed(t, root) if root != 0 && !self.known_owners.contains(&self.unalias(t)) => CallRef { qualifier: Qualifier::Named(root), ..*call },
+            _ => *call,
+        };
+        // Without arguments, only a function passed as a value: `f(g)`, `Type::name`, `self.name`.
+        let value = !call.parens && !style.member_calls;
+        if value && !matches!(call.qualifier, Qualifier::None | Qualifier::Path(_)) && !(style.dynamic && call.qualifier == Qualifier::SelfType) { return; }
+        // `Foo(…)` / `new Foo(…)` runs Foo's constructor (`__init__`, `constructor`).
+        if call.parens && matches!(call.qualifier, Qualifier::None | Qualifier::Named(_)) {
+            if let Some(cs) = self.constructors.get(&call.name) {
+                targets.extend(self.narrow(n, cs.clone()).into_iter().filter(|&t| self.sees(n.file, t)));
+            }
+        }
+        let Some(defs) = self.by_name.get(&call.name) else { return };
+        let funcs: Vec<usize> = defs.iter().copied().filter(|&d| self.nodes[d].kind == StepKind::Function).collect();
+        if funcs.is_empty() { return; }
+        let owned_by = |o: u64| -> Vec<usize> { funcs.iter().copied().filter(|&d| self.owner(d) == Some(o)).collect() };
+        // Whether the receiver's type is known, and is one of the types here.
+        let mut bound = false;
+        let exact: Vec<usize> = match call.qualifier {
+            Qualifier::SelfType => my_owner.map(owned_by).unwrap_or_default(),
+            Qualifier::Named(q) | Qualifier::Path(q) | Qualifier::Field(q) | Qualifier::Member(_, q) => {
+                let q = match self.receiver(n, my_owner, call.qualifier, q) {
+                    Receiver::Outside => return,
+                    Receiver::Known(t) => { bound = true; t }
+                    Receiver::Unknown(q) => q,
+                };
+                let by_owner = owned_by(q);
+                if by_owner.is_empty() { funcs.iter().copied().filter(|&d| self.owner(d).is_none() && self.module_hash[self.nodes[d].file] == q).collect() } else { by_owner }
+            }
+            // Unqualified: a free function, a method of the caller's own type, or a constructor (`new Foo(`).
+            Qualifier::None if value => funcs.iter().copied().filter(|&d| self.owner(d).is_none()).collect(),
+            Qualifier::None => funcs.iter().copied().filter(|&d| self.owner(d).is_none() || (!style.bare_is_free && self.owner(d) == my_owner)
+                || crate::cross_file::owner_of(&self.nodes[d].name) == Some(bare_name(&self.nodes[d].name))).collect(),
+            // `Foo(…).go(`: Foo's go, if Foo is a type here; otherwise like any unknown receiver.
+            Qualifier::Constructed(t, _) => {
+                let t = self.unalias(t);
+                if self.known_owners.contains(&t) { bound = true; owned_by(t) } else { vec![] }
+            }
+            Qualifier::Unknown => vec![],
+        };
+        // Only a qualifier that names the type settles a call beyond the import gate.
+        let named = !matches!(call.qualifier, Qualifier::None | Qualifier::Unknown);
+        let on_receiver = matches!(call.qualifier, Qualifier::Named(_) | Qualifier::Field(_) | Qualifier::Member(..) | Qualifier::Unknown | Qualifier::Constructed(..));
+        // A receiver of unknown type calling a built-in container method: the built-in.
+        let untyped = exact.is_empty() && !bound && on_receiver;
+        if untyped && (if style.dynamic { &self.builtin } else { &self.interface_methods }).contains(&call.name) { return; }
+        // A path, or a receiver whose type is known, that resolves to nothing stays unresolved.
+        // An unknown receiver may still be any same-named method, but never a free function.
+        // A call on a result (`f().g(`) can only be a method; `x.g(` may also be a namespaced free function.
+        let (cands, settled) = if !exact.is_empty() { (exact, named) }
+            else if bound || matches!(call.qualifier, Qualifier::None | Qualifier::Path(_)) { (vec![], false) }
+            else if matches!(call.qualifier, Qualifier::Unknown | Qualifier::Constructed(..)) { (funcs.into_iter().filter(|&d| self.owner(d).is_some()).collect(), false) }
+            else { (funcs, false) };
+        if cands.is_empty() || (!settled && (cands.len() > MAX_DEFS_PER_NAME || self.is_short(cands[0]))) { return; }
+        let picked: Vec<usize> = self.narrow(n, cands).into_iter().filter(|&t| settled || self.sees(n.file, t)).collect();
+        // A receiver of unknown type with same-named methods left on unrelated types is a guess either way.
+        if !settled && on_receiver && !self.one_hierarchy(&picked) { return; }
+        targets.extend(picked);
+    }
+
+    /// `b.go(` where `b` is known to be a B is `B.go(`: from `b: B`, `b = B::new()`, or
+    /// `b = make_b()` where make_b returns a B. `self.f.go(` and `a.f.go(` go through
+    /// f's declared type. A declared type the change doesn't define means the call
+    /// leaves the change: nothing here is its target. `q` is the receiver's own name.
+    fn receiver(&self, n: &Node, my_owner: Option<u64>, qualifier: Qualifier, q: u64) -> Receiver {
+        let known = |t: u64| self.known_owners.contains(&t);
+        // A struct the change declares, with or without methods, has known fields;
+        // an alias the change declares stands for its target.
+        let base = |a: u64| n.binds.get(&a).map(|&t| self.unalias(t)).filter(|&t| known(t) || self.typed_fields.contains(&t));
+        let field = |o: u64, f: u64| self.field_types.get(&(o, f)).copied();
+        let declared_type: Option<Option<u64>> = match qualifier {
+            Qualifier::Field(f) => my_owner.and_then(|o| field(o, f)),
+            Qualifier::Member(a, f) => base(a).and_then(|o| field(o, f)),
+            Qualifier::Named(_) if n.declared.contains(&q) => Some(n.binds.get(&q).copied()),
+            _ => None,
+        }.map(|t| t.map(|t| self.unalias(t)));
+        // A declared type with no methods here (outside the change, or an interface the
+        // change declares) puts the call outside what the change shows.
+        if matches!(declared_type, Some(Some(t)) if !known(t)) { return Receiver::Outside; }
+        let ty = match qualifier {
+            Qualifier::Field(_) | Qualifier::Member(..) => declared_type.flatten(),
+            Qualifier::Named(_) => base(q).or_else(|| n.returns.get(&q).and_then(|rc| self.returned_by(&n.binds, my_owner, rc))),
+            _ => n.binds.get(&q).copied(),
+        };
+        match ty { Some(t) if known(t) => Receiver::Known(t), _ => Receiver::Unknown(q) }
+    }
+
+    /// Whether these methods are all on one type or on one type's descendants (`param.get_default(` on
+    /// Parameter and its subclass Option). Then the call is whichever override runs.
+    fn one_hierarchy(&self, methods: &[usize]) -> bool {
+        let owners: HashSet<Option<u64>> = methods.iter().map(|&t| self.owner(t)).collect();
+        owners.len() <= 1 || (owners.iter().all(Option::is_some)
+            && owners.iter().flatten().any(|&root| owners.iter().flatten().all(|&o| self.descends(o, root))))
+    }
+}
+
+/// Field types per type, from every type definition in the change: (type, field) → field's type,
+/// or None when same-named types disagree.
+fn declared_fields(analyses: &[InternalAnalysis]) -> HashMap<(u64, u64), Option<u64>> {
+    let mut field_types: HashMap<(u64, u64), Option<u64>> = HashMap::new();
+    for a in analyses.iter().filter(|a| a.result.review.parsed) {
+        for item in &a.new_tree.items {
+            let SemanticItem::Class { name, fields, .. } = item else { continue };
+            for f in fields {
+                if let Some(t) = f.type_annotation.as_deref().and_then(type_name) {
+                    let slot = field_types.entry((ident_hash(bare_name(name)), ident_hash(&f.name))).or_insert(Some(t));
+                    if *slot != Some(t) { *slot = None; }
+                }
+            }
+        }
+    }
+    field_types
+}
+
+/// Each type's parents, as its header names them: `class A(B):`, `class A extends B`, `impl T for A`.
+fn type_parents(nodes: &[Node]) -> HashMap<u64, HashSet<u64>> {
+    let mut parents: HashMap<u64, HashSet<u64>> = HashMap::new();
+    for n in nodes.iter().filter(|n| n.kind == StepKind::Type) {
+        let own = bare_name(&n.name);
+        let header = n.source_text.lines().next().unwrap_or("");
+        let named = header.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| capitalized_word(w) && *w != own);
+        parents.entry(ident_hash(own)).or_default().extend(named.map(ident_hash));
+    }
+    parents
 }
 
 /// The name other files use for this one: its stem, or the directory for
