@@ -417,7 +417,7 @@ pub fn lesson_prompt(input: &IntelInput<'_>, concept: &Concept, others: &[&str],
         author_and_requirements(input),
         intel::build_entry_listing(input),
         intel::build_rich_context_only(input.results, input.sources, only, input.budget),
-        &*LESSON_SPEC,
+        *LESSON_SPEC,
         visual_section(&concept.visual),
     ).replace("REPO_URL", repo_url.filter(|r| r.starts_with("https://github.com/")).unwrap_or("not available"))
 }

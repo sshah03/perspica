@@ -197,7 +197,7 @@ pub fn parse(response: &str, trace: &[TraceEvent], sources: &[(String, String, S
                 Some((n, Moment { ts: e.ts.clone(), who: who.into(), quote, label }))
             })
             .collect();
-        moments.sort_by(|a, b| a.0.cmp(&b.0));
+        moments.sort_by_key(|a| a.0);
         moments.dedup_by(|a, b| a.0 == b.0 && a.1.quote == b.1.quote);
         moments.truncate(MAX_MOMENTS);
         let decisions: Vec<Decision> = t.decisions.into_iter()
