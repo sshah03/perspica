@@ -6,7 +6,7 @@ use perspica_core::roles::FileRole;
 
 /// Reading-order lines shown before truncating.
 const MAX_READING_STEPS: usize = 30;
-/// Above this many symbols added (or removed) in one file, the list shows them on one line.
+/// Above this many symbols added, removed or edited in one file, the list shows them on one line.
 const FOLD_ADDED: usize = 5;
 /// Names shown on that line.
 const FOLDED_NAMES: usize = 8;
@@ -335,14 +335,14 @@ fn render_manifest(multi: &MultiFileResult) {
             let list: Vec<_> = logic.iter().copied().filter(|l| l.description == what).collect();
             if list.len() > FOLD_ADDED { list } else { vec![] }
         };
-        let (added, removed) = (whole("added"), whole("removed"));
+        let folds = [(whole("added"), "added"), (whole("removed"), "removed"), (whole("body modified"), "edited")];
         for l in &logic {
-            if (l.description == "added" && !added.is_empty()) || (l.description == "removed" && !removed.is_empty()) {
+            if folds.iter().any(|(list, _)| list.iter().any(|f| f.id == l.id)) {
                 continue;
             }
             println!("    {}  {}: {}{}", "Δ".white().bold(), l.name.white().bold(), l.description.dimmed(), loc(&l.location));
         }
-        for (list, what) in [(&added, "added"), (&removed, "removed")] {
+        for (list, what) in &folds {
             let Some(first) = list.first() else { continue };
             println!("    {}  {} {} {}{}", "Δ".white().bold(), format!("{} symbols", list.len()).white().bold(), what,
                 folded(list).dimmed(), loc(&first.location));
@@ -366,7 +366,7 @@ fn render_manifest(multi: &MultiFileResult) {
     }
 }
 
-/// One line for many added or removed symbols: how many of each kind, then names, types first.
+/// One line for many added, removed or edited symbols: how many of each kind, then names, types first.
 fn folded(list: &[&perspica_core::manifest::LogicChangeEntry]) -> String {
     use perspica_core::manifest::SymbolKind as K;
     let rank = |k: K| match k {
