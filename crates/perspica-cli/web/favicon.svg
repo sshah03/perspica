@@ -1,13 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <style>
-    /* The base colors read on light and dark tabs alike (Safari ignores the media queries). */
-    .ink { stroke: #57606a } .signal { stroke: #2f81f7 }
-    @media (prefers-color-scheme: light) { .ink { stroke: #1f2328 } .signal { stroke: #0969da } }
-    @media (prefers-color-scheme: dark) { .ink { stroke: #e6edf3 } .signal { stroke: #58a6ff } }
-  </style>
-  <g fill="none" stroke-linecap="round" transform="translate(1.4 -1)">
-    <path class="ink" stroke-width="2.8" d="M7.6 13.8V28.4"/>
-    <circle class="ink" stroke-width="2.8" cx="15.2" cy="13.8" r="7.6"/>
-    <path class="signal" stroke-width="3" d="M11.3 13.8h7.8"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges" role="img" aria-label="perspica">
+<style>@media(prefers-color-scheme:dark){.body{fill:#FFF8EC}}</style>
+<path class="body" fill="#000000" fill-rule="evenodd" d="M2 0H4V1H5V2H11V1H12V0H14V2H13V3H14V4H15V9H16V12H15V11H14V13H13V14H11V15H12V16H9V14H7V16H4V15H5V14H3V13H2V11H1V12H0V9H1V4H2V3H3V2H2Z M7 9H9V10H7Z M3 4h3v1h1v3h-1v1h-3v-1h-1v-3h1Z M10 4h3v1h1v3h-1v1h-3v-1h-1v-3h1Z"/>
+<path class="minus" fill="#FF525F" d="M3 6h3v1h-3Z"/>
+<path class="plus" fill="#00BE70" d="M10 6h3v1h-3Z M11 5h1v3h-1Z"/>
 </svg>

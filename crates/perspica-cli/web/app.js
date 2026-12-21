@@ -2142,7 +2142,7 @@ function setFaviconBusy(on) {
     const link = document.querySelector('link[rel="icon"]');
     if (!link) return;
     if (!on) { link.href = '/favicon.svg'; return; }
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><g fill="none" stroke-linecap="round" transform="translate(1.4 -1)"><path stroke="#57606a" stroke-width="2.8" d="M7.6 13.8V28.4"/><circle stroke="#57606a" stroke-width="2.8" cx="15.2" cy="13.8" r="7.6"/><path stroke="#58a6ff" stroke-width="3" d="M11.3 13.8h7.8"/></g><circle cx="26" cy="26" r="5.5" fill="#d29922"/></svg>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges"><style>@media(prefers-color-scheme:dark){.body{fill:#fff8ec}}</style><path class="body" fill-rule="evenodd" d="M2 0H4V1H5V2H11V1H12V0H14V2H13V3H14V4H15V9H16V12H15V11H14V13H13V14H11V15H12V16H9V14H7V16H4V15H5V14H3V13H2V11H1V12H0V9H1V4H2V3H3V2H2Z M7 9H9V10H7Z M3 4h3v1h1v3h-1v1h-3v-1h-1v-3h1Z M10 4h3v1h1v3h-1v1h-3v-1h-1v-3h1Z"/><path fill="#ff525f" d="M3 6h3v1h-3Z"/><path fill="#00be70" d="M10 6h3v1h-3Z M11 5h1v3h-1Z"/><circle cx="13" cy="13" r="3" fill="#d29922" shape-rendering="auto"/></svg>`;
     link.href = 'data:image/svg+xml,' + encodeURIComponent(svg);
 }
 

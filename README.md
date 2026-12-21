@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="crates/perspica-cli/web/favicon.svg" width="96" alt="perspica">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+    <img src="docs/images/logo-light.svg" width="380" alt="perspica">
+  </picture>
 </p>
 
 <p align="center">
