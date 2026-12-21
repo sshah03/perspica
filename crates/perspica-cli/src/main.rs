@@ -212,6 +212,9 @@ pub struct SourceInfo {
     pub repo_url: Option<String>,
     #[serde(default)]
     pub pr_title: Option<String>,
+    /// The commit's subject, when the change is one commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     #[serde(default)]
     pub pr_url: Option<String>,
     /// PR description or commit messages, used as author context for the LLM.
@@ -316,7 +319,7 @@ fn main() {
             let _ = std::env::set_current_dir(root);
         }
     }
-    let mut source = SourceInfo { label: String::new(), pr_title: None, pr_url: None, author_context: None, sessions: Default::default(), window: None, detail: None, repo: None, repo_url: None };
+    let mut source = SourceInfo { label: String::new(), pr_title: None, title: None, pr_url: None, author_context: None, sessions: Default::default(), window: None, detail: None, repo: None, repo_url: None };
     let mut target: Option<git::Target> = None;
     let diffs: Vec<git::GitFileDiff> = if let Some(pr) = cli.pr {
         let (t, info) = git::pr_target(pr).unwrap_or_else(|e| fail(e));
@@ -333,6 +336,7 @@ fn main() {
         source.label = t.label();
         source.detail = Some(t.detail());
         source.author_context = git::commit_messages(&t);
+        source.title = git::only_commit(&t);
         let d = git::collect(&t).unwrap_or_else(|e| fail(e));
         target = Some(t);
         d
@@ -341,6 +345,7 @@ fn main() {
         source.label = t.label();
         source.detail = Some(t.detail());
         source.author_context = git::commit_messages(&t);
+        source.title = git::only_commit(&t);
         let d = git::collect(&t).unwrap_or_else(|e| fail(e));
         target = Some(t);
         d
@@ -799,7 +804,7 @@ mod tests {
         let mut multi = MultiFileResult {
             version: "0".into(),
             source: SourceInfo {
-                label: "x".into(), detail: None, repo: None, repo_url: None, pr_title: None, pr_url: None, author_context: None, window: None,
+                label: "x".into(), detail: None, repo: None, repo_url: None, pr_title: None, title: None, pr_url: None, author_context: None, window: None,
                 sessions: sessions::SessionContext {
                     sessions: vec![],
                     requirements: vec![sessions::Requirement { id: "R1".into(), session: "s".into(), timestamp: "t".into(), text: prompt.into() }],

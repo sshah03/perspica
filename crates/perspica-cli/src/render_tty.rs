@@ -31,7 +31,7 @@ pub fn render_multi(multi: &MultiFileResult, color: bool, show_noise: bool, full
         format!("+{added}").green().bold(),
         format!("-{removed}").red().bold(),
     );
-    if let Some(t) = &multi.source.pr_title {
+    if let Some(t) = multi.source.pr_title.as_ref().or(multi.source.title.as_ref()) {
         println!("    {}", t.white());
     }
     if changed > 0 && (mechanical > 0 || tests > 0) {
@@ -227,8 +227,8 @@ fn render_reading_order(multi: &MultiFileResult) {
         let name = if s.repeat { format!("{} (above)", s.name).dimmed().to_string() } else if s.depth == 0 { s.name.bold().to_string() } else { s.name.normal().to_string() };
         let tested = match reach.get(&(s.file.as_str(), s.name.as_str())) {
             _ if s.repeat || !any_tests => String::new(),
-            Some(t) if !t.via.is_empty() => format!("  {}", "✓ tested".green().dimmed()),
-            Some(_) => format!("  {}", "not reached by changed tests".dimmed()),
+            Some(t) if !t.via.is_empty() => format!("  {}", "✓ reached by changed tests".green().dimmed()),
+            Some(_) => format!("  {}", "no path from changed tests".dimmed()),
             None => String::new(),
         };
         println!("    {indent}{marker} {name}  {}{tested}", short_path(&s.file).dimmed());

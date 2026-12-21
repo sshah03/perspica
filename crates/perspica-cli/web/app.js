@@ -516,7 +516,7 @@ function renderOverview() {
     </section>` : '';
     const open = checkCount();
     const src = d.source || {};
-    const where = src.pr_title ? [src.repo, src.label].filter(Boolean).join(' ') : src.repo || '';
+    const where = src.pr_title ? [src.repo, src.label].filter(Boolean).join(' ') : [src.repo, src.title && src.label].filter(Boolean).join(' ');
     const link = src.pr_title ? src.pr_url : src.repo_url;
     el.innerHTML = `
         <div class="ov-head" data-action="toggle-overview" title="Show or hide the overview"><h2>${richText(reviewTitle(), false)}</h2><span class="chev">▼</span></div>
@@ -547,7 +547,7 @@ let titleObserver = null;
 /** The PR's title, or what's being compared when there isn't one. */
 function reviewTitle() {
     const d = S.data, label = d.source?.label || '';
-    if (d.source?.pr_title) return d.source.pr_title;
+    if (d.source?.pr_title || d.source?.title) return d.source.pr_title || d.source.title;
     const range = label.match(/^(\S+?)\.{2,3}(\S+)$/);
     if (range) return `Changes from ${range[1]} to ${range[2]}`;
     if (/^(staged changes|working tree)/.test(label)) return label[0].toUpperCase() + label.slice(1);
@@ -1000,8 +1000,8 @@ function groupHeadHtml(g, gi) {
     let reach = '';
     if (f && g.anyTests && g.reach) {
         reach = g.reach.via.length
-            ? `<span class="reach ok" title="Reached by ${esc(g.reach.tests.map(t => t.name).join(', '))}: ${esc(g.reach.via.join(' → '))}">✓ tested</span>`
-            : `<span class="reach" title="No changed test calls this, directly or through the changed files">untested</span>`;
+            ? `<span class="reach ok" title="Reached by ${esc(g.reach.tests.map(t => t.name).join(', '))}: ${esc(g.reach.via.join(' → '))}">✓ reached by changed tests</span>`
+            : `<span class="reach" title="No changed test calls this, directly or through the changed files">no path from changed tests</span>`;
     }
     return `<div class="section-head group-head" data-section-toggle>
         <span class="chev">▼</span><span class="num">${gi + 1}</span>${depth}<span class="title">${richText(g.label, false)}</span>
@@ -1035,7 +1035,7 @@ function groupIntroHtml(g) {
         const bits = [];
         if (g.flow.called_by.length) bits.push(`Called by ${g.flow.called_by.map(link).join(', ')}`);
         if (g.flow.calls.length) bits.push(`Calls ${g.flow.calls.map(link).join(', ')}`);
-        if (g.reach?.via.length > 2) bits.push(`Tested via ${esc(g.reach.via.join(' → '))}`);
+        if (g.reach?.via.length > 2) bits.push(`Changed tests reach it via ${esc(g.reach.via.join(' → '))}`);
         if (bits.length) parts.push(`<div class="flow-links">${bits.join(' · ')}</div>`);
     }
     if (g.requirement) parts.push(`<div class="asked">You asked: <q>${esc(g.requirement.quote)}</q> <button class="link-btn" data-req="${esc(g.requirement.id)}">${esc(g.requirement.id)}</button></div>`);
@@ -3141,6 +3141,23 @@ function fileLang(fi) {
     if (LANG_MAP[f.language]) return LANG_MAP[f.language];
     return EXT_MAP[(f.new_path.split('.').pop() || '').toLowerCase()] || null;
 }
+
+/** highlight.js misses regexes inside `${…}`, so one holding a backtick starts a string that runs on for pages. */
+function teachRegexInTemplates() {
+    if (typeof hljs === 'undefined') return;
+    const regex = { className: 'regexp', begin: /(?<=[(,=:[!&|?]\s*)\/(?![*\/])(?:[^\/\\\n[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+\/[a-z]*/, relevance: 0 };
+    for (const lang of ['javascript', 'typescript']) {
+        const seen = new Set();
+        const walk = (mode) => {
+            if (!mode || typeof mode !== 'object' || seen.has(mode)) return;
+            seen.add(mode);
+            if ((mode.className || mode.scope) === 'subst' && Array.isArray(mode.contains)) mode.contains.unshift(regex);
+            for (const m of [...(mode.contains || []), ...(mode.variants || []), mode.starts]) walk(m);
+        };
+        walk(hljs.getLanguage(lang));
+    }
+}
+teachRegexInTemplates();
 
 function highlightFile(fi) {
     if (hlCache.has(fi)) return hlCache.get(fi);

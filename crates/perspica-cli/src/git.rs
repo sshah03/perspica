@@ -657,6 +657,22 @@ pub fn commit_messages(target: &Target) -> Option<String> {
     if log.is_empty() { None } else { Some(log) }
 }
 
+/// The subject of the only commit in `target`, or None when it has several. With several,
+/// no single subject describes the change.
+pub fn only_commit(target: &Target) -> Option<String> {
+    let range = match target {
+        Target::Range(a, b) => format!("{a}..{b}"),
+        Target::Branch { merge_base, .. } => format!("{merge_base}..HEAD"),
+        _ => return None,
+    };
+    let log = git_cmd(&["log", "--no-merges", "--format=%s", "-n", "2", &range]).ok()?;
+    let mut lines = log.lines().filter(|l| !l.trim().is_empty());
+    match (lines.next(), lines.next()) {
+        (Some(only), None) => Some(only.trim().to_string()),
+        _ => None,
+    }
+}
+
 /// Word-matches of any of `names` across the whole repository at the target's
 /// new side. Returns (name, path, line, text). One git process for all names.
 pub fn grep_words(target: &Target, names: &[&str], limit: usize) -> Vec<(String, String, usize, String)> {
