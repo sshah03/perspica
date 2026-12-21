@@ -1,0 +1,83 @@
+// Drives headless Chrome over its debugging pipe, so the viewer's tests need only Node and Chrome.
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const CHROME = [
+    process.env.CHROME,
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+].find(p => p && existsSync(p));
+
+export async function openBrowser() {
+    if (!CHROME) throw new Error('Chrome not found. Set CHROME to its path.');
+    const profile = mkdtempSync(join(tmpdir(), 'perspica-chrome-'));
+    const args = ['--headless=new', '--remote-debugging-pipe', `--user-data-dir=${profile}`, '--no-first-run', '--window-size=1300,800'];
+    // GitHub's Linux runners don't allow Chrome's sandbox. The only page it opens is ours.
+    if (process.env.CI) args.push('--no-sandbox');
+    const chrome = spawn(CHROME, args, { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+    const waiting = new Map();
+    const errors = [];
+    const listeners = new Set();
+    let id = 0, buffer = '';
+    chrome.stdio[4].on('data', d => {
+        buffer += d;
+        const parts = buffer.split('\0');
+        buffer = parts.pop();
+        for (const m of parts.map(p => JSON.parse(p))) {
+            if (m.id) {
+                const { resolve, reject } = waiting.get(m.id);
+                waiting.delete(m.id);
+                m.error ? reject(new Error(m.error.message)) : resolve(m.result);
+            } else {
+                if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+                listeners.forEach(f => f(m));
+            }
+        }
+    });
+    let sessionId;
+    const send = (method, params = {}) => new Promise((resolve, reject) => {
+        waiting.set(++id, { resolve, reject });
+        chrome.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + '\0');
+    });
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+    ({ sessionId } = await send('Target.attachToTarget', { targetId, flatten: true }));
+    await send('Page.enable');
+    await send('Runtime.enable');
+
+    /** Runs code in the page and returns its value. */
+    const run = async (expression) => {
+        const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+        if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+        return r.result.value;
+    };
+    /** Waits until an expression is true in the page. */
+    const until = async (expression, what = expression, ms = 8000) => {
+        for (const end = Date.now() + ms; Date.now() < end; await new Promise(r => setTimeout(r, 40))) {
+            if (await run(expression).catch(() => false)) return;
+        }
+        throw new Error(`Timed out waiting for ${what}`);
+    };
+    const loaded = () => new Promise(resolve => {
+        const f = m => { if (m.method === 'Page.loadEventFired') { listeners.delete(f); resolve(); } };
+        listeners.add(f);
+    });
+    const open = async (method, params) => { const l = loaded(); await send(method, params); await l; await until(`document.querySelector('.section, .section-note')`, 'the diff'); };
+    return {
+        errors, run, until,
+        goto: url => open('Page.navigate', { url }),
+        reload: () => open('Page.reload', {}),
+        key: async (key) => {
+            await send('Input.dispatchKeyEvent', { type: 'keyDown', key, text: key.length === 1 ? key : undefined });
+            await send('Input.dispatchKeyEvent', { type: 'keyUp', key });
+        },
+        close: async () => {
+            const gone = new Promise(r => chrome.once('exit', r));
+            send('Browser.close').catch(() => {});
+            await gone;
+            rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        },
+    };
+}

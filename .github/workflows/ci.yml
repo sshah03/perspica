@@ -30,6 +30,10 @@ jobs:
         run: cargo test --workspace --locked
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked
+      # In a real browser, which GitHub's Linux machines come with.
+      - name: Viewer
+        if: runner.os == 'Linux'
+        run: node --test tests/viewer/*.test.mjs
 
   # Fails when Cargo.lock has a crate with a known vulnerability (RustSec advisory database).
   # It also runs weekly, since new advisories appear without any change here.

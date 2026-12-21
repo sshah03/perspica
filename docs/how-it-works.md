@@ -24,10 +24,17 @@ This doesn't measure how many calls perspica missed, or the accuracy of the othe
 | `crates/perspica-cli/src` | Git, terminal output, the web server, LLM features and GitHub |
 | `crates/perspica-cli/web` | The viewer, with no build step |
 | `crates/perspica-cli/prompts` | Learn's prompts, shared with [teach-me](https://github.com/sshah03/teach-me) through `scripts/teach-me-sync.py` |
+| `tests/viewer` | Tests that open the viewer in Chrome |
 | `tests/fixtures` | Small cases for each kind of change, and real pull requests in `real` |
 
 ## Development
 
 `cargo test` runs all the tests, including real pull requests from [Flask](https://github.com/pallets/flask/pull/5928) and [ky](https://github.com/sindresorhus/ky/pull/881).
 
-The viewer's files are compiled into the binary, so run `cargo build` after changing them. Syntax highlighting uses a bundled copy of [highlight.js](https://highlightjs.org) (BSD-3-Clause).
+The viewer's files are compiled into the binary, so run `cargo build` after changing them. The viewer's own tests run in Chrome and need Node:
+
+```bash
+cargo build && node --test tests/viewer/*.test.mjs
+```
+
+Syntax highlighting uses a bundled copy of [highlight.js](https://highlightjs.org) (BSD-3-Clause).
