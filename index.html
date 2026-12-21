@@ -4,277 +4,284 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>perspica examples</title>
-<meta name="description" content="Real pull requests from popular open source projects, reviewed with perspica, each with interactive lessons on the ideas behind it.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg fill='none' stroke-linecap='round' transform='translate(1.4 -1)'%3E%3Cpath stroke='%2357606a' stroke-width='2.8' d='M7.6 13.8V28.4'/%3E%3Ccircle stroke='%2357606a' stroke-width='2.8' cx='15.2' cy='13.8' r='7.6'/%3E%3Cpath stroke='%2358a6ff' stroke-width='3' d='M11.3 13.8h7.8'/%3E%3C/g%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap">
+<meta name="description" content="Merged pull requests from open source projects, opened in the perspica viewer.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2216%22 height=%2216%22 viewBox=%220 0 16 16%22 shape-rendering=%22crispEdges%22 role=%22img%22 aria-label=%22perspica%22%3E%3Cstyle%3E%40media(prefers-color-scheme:dark)%7B.body%7Bfill:%23FFF8EC%7D%7D%3C/style%3E%3Cpath class=%22body%22 fill=%22%23000000%22 fill-rule=%22evenodd%22 d=%22M2 0H4V1H5V2H11V1H12V0H14V2H13V3H14V4H15V9H16V12H15V11H14V13H13V14H11V15H12V16H9V14H7V16H4V15H5V14H3V13H2V11H1V12H0V9H1V4H2V3H3V2H2Z M7 9H9V10H7Z M3 4h3v1h1v3h-1v1h-3v-1h-1v-3h1Z M10 4h3v1h1v3h-1v1h-3v-1h-1v-3h1Z%22/%3E%3Cpath class=%22minus%22 fill=%22%23FF525F%22 d=%22M3 6h3v1h-3Z%22/%3E%3Cpath class=%22plus%22 fill=%22%2300BE70%22 d=%22M10 6h3v1h-3Z M11 5h1v3h-1Z%22/%3E%3C/svg%3E">
 <style>
+/* Same colors, corners and fonts as the viewer. */
 :root {
     color-scheme: light;
-    --page: #f5f7fa; --card: #ffffff; --well: #eef2f6; --line: #dde3ea; --line-2: #c9d2dc;
-    --ink: #14181d; --ink-2: #3d4651; --ink-3: #69737f;
-    --blue: #0b63d1; --blue-soft: #e4eefb;
-    --beta: #8a5a00; --beta-bg: #fdf3d7; --beta-line: #ecd28a;
-    --font: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
-    --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --page: #f1f2f5; --bg-0: #ffffff; --bg-1: #f8f8fa; --bg-2: #ebecf0; --bg-3: #dbdde4;
+    --border: #d9dbe2; --border-subtle: #e8e9ee;
+    --text-0: #191b21; --text-1: #34373f; --text-2: #565a66; --text-3: #686c78;
+    --accent: #2f5fd8; --accent-fg: #ffffff; --logo: #000000; --tests: #b08f4f; --mech: #a9abb4;
+    --font: -apple-system, BlinkMacSystemFont, 'Segoe UI Variable Text', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, 'SF Mono', 'Cascadia Code', 'JetBrains Mono', Menlo, Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
+    :root {
         color-scheme: dark;
-        --page: #0a0e13; --card: #10161d; --well: #151c25; --line: #212b36; --line-2: #2d3946;
-        --ink: #e8eef4; --ink-2: #b4c0cc; --ink-3: #8794a3;
-        --blue: #58a6ff; --blue-soft: #58a6ff1f;
-        --beta: #e3b341; --beta-bg: #e3b3411a; --beta-line: #6b5414;
+        --page: #121316; --bg-0: #18191d; --bg-1: #1f2025; --bg-2: #282a30; --bg-3: #363841;
+        --border: #313339; --border-subtle: #26282d;
+        --text-0: #f0f1f4; --text-1: #cfd1d8; --text-2: #a1a4af; --text-3: #878a96;
+        --accent: #82aaff; --accent-fg: #0e1424; --logo: #fff8ec; --tests: #8f7440; --mech: #565963;
     }
-}
-:root[data-theme="dark"] {
-        color-scheme: dark;
-        --page: #0a0e13; --card: #10161d; --well: #151c25; --line: #212b36; --line-2: #2d3946;
-        --ink: #e8eef4; --ink-2: #b4c0cc; --ink-3: #8794a3;
-        --blue: #58a6ff; --blue-soft: #58a6ff1f;
-        --beta: #e3b341; --beta-bg: #e3b3411a; --beta-line: #6b5414;
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.55 var(--font); }
-a { color: var(--blue); }
-code { font-family: var(--mono); font-size: 0.86em; background: var(--well); border: 1px solid var(--line); padding: 0.05em 0.4em; border-radius: 5px; overflow-wrap: anywhere; }
-.wrap { max-width: 1120px; margin: 0 auto; padding-inline: 16px; }
-:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+#examples { scroll-margin-top: 20px; }
+body { margin: 0; background: var(--page); color: var(--text-1); font: 15px/1.55 var(--font); }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 0.88em; background: var(--bg-2); padding: 0.1em 0.35em; border-radius: 4px; overflow-wrap: anywhere; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
 
-/* Header */
-header { padding-block: 56px 40px; display: grid; gap: 28px 56px; grid-template-columns: minmax(0, 1fr); }
-@media (min-width: 900px) { header { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: end; } }
-.brand { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
-.brand svg { width: 32px; height: 32px; flex: none; color: var(--ink-2); }
-.brand a { color: var(--ink); text-decoration: none; font-weight: 600; font-size: 19px; letter-spacing: -0.01em; }
-.beta { font-size: 12px; font-weight: 600; color: var(--beta); background: var(--beta-bg); border: 1px solid var(--beta-line); border-radius: 999px; padding: 1px 9px; }
-h1 { font-size: clamp(30px, 4.4vw, 44px); line-height: 1.1; letter-spacing: -0.03em; font-weight: 600; margin: 0 0 16px; text-wrap: balance; }
-.lede { margin: 0; color: var(--ink-2); font-size: 17px; max-width: 60ch; text-wrap: pretty; }
-.try { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 18px 14px; min-width: 0; }
-.try h2 { font-size: 14px; font-weight: 600; margin: 0 0 10px; }
-.cmd { display: flex; align-items: center; gap: 10px; background: var(--well); border: 1px solid var(--line); border-radius: 8px; padding: 6px 6px 6px 12px; font: 14px/1.4 var(--mono); margin-bottom: 8px; min-width: 0; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 24px 0; }
+.logo { display: block; height: 44px; color: var(--logo); }
+.top nav { display: flex; gap: 20px; font-size: 14px; }
+
+header { display: grid; gap: 28px 56px; padding: 12px 0 32px; }
+@media (min-width: 860px) { header { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: end; } }
+h1 { margin: 0 0 10px; font-size: clamp(26px, 3.6vw, 34px); line-height: 1.2; letter-spacing: -0.02em; font-weight: 600; color: var(--text-0); }
+header div > p { margin: 0 0 18px; font-size: 16px; color: var(--text-2); max-width: 68ch; }
+.cmds { background: var(--bg-0); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.cmd { display: flex; align-items: center; gap: 10px; padding: 9px 10px 9px 16px; font: 13px/1.5 var(--mono); color: var(--text-0); }
+.cmd + .cmd { border-top: 1px solid var(--border-subtle); }
 .cmd span { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; }
-.cmd span::before { content: "$ "; color: var(--ink-3); }
-.copy { flex: none; font: 500 12px var(--font); color: var(--ink-2); background: var(--card); border: 1px solid var(--line-2); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
-.copy:hover { color: var(--ink); border-color: var(--ink-3); }
-.try p { margin: 8px 0 0; font-size: 13px; color: var(--ink-3); }
+.copy { flex: none; font: 12px var(--font); color: var(--text-1); background: var(--bg-2); border: 0; border-radius: 8px; padding: 5px 10px; cursor: pointer; }
+.copy:hover { background: var(--bg-3); }
 
-/* What's in an example */
-h2.section { font-size: 20px; letter-spacing: -0.015em; font-weight: 600; margin: 0 0 6px; }
-.section-lede { margin: 0 0 20px; color: var(--ink-3); font-size: 15px; }
-.tour { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding-bottom: 56px; }
-@media (min-width: 860px) { .tour { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.shot { margin: 0; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.shot a { display: block; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--card); aspect-ratio: 16 / 10; }
-.shot a:hover { border-color: var(--line-2); }
-.shot img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top left; }
-.shot figcaption b { display: block; font-size: 16px; font-weight: 600; margin-bottom: 2px; }
-.shot figcaption span { color: var(--ink-2); font-size: 14.5px; }
+.shot { display: block; margin-bottom: 44px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.shot:hover { border-color: var(--text-3); }
+.shot img { display: block; width: 100%; height: auto; }
 
-/* The list */
-.list { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
-.ex { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px 32px; padding: 20px 22px; border-top: 1px solid var(--line); }
-.ex:first-child { border-top: 0; }
-@media (min-width: 820px) { .ex { grid-template-columns: minmax(0, 1fr) auto; align-items: center; } }
-.ex-meta { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--ink-3); min-width: 0; margin-bottom: 4px; }
-.lang { flex: none; font-weight: 600; color: var(--blue); background: var(--blue-soft); border-radius: 6px; padding: 0 7px; }
-.repo { font-family: var(--mono); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ex h3 { font-size: 17px; line-height: 1.35; font-weight: 600; margin: 0 0 4px; letter-spacing: -0.01em; }
-.ex h3 a { color: var(--ink); text-decoration: none; }
-.ex h3 a:hover { color: var(--blue); }
-.ex p { margin: 0; font-size: 14.5px; color: var(--ink-2); max-width: 72ch; text-wrap: pretty; }
-.ex-side { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
-.read { font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.read b { color: var(--ink); font-weight: 600; }
-.btn { font-size: 14px; font-weight: 600; text-decoration: none; border-radius: 8px; padding: 7px 14px; white-space: nowrap; }
-.btn.primary { color: #fff; background: var(--blue); }
-:root[data-theme="dark"] .btn.primary { color: #0a0e13; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .btn.primary { color: #0a0e13; } }
+h2 { margin: 0 0 14px; font-size: 18px; font-weight: 600; color: var(--text-0); }
+.list { list-style: none; margin: 0; padding: 0; background: var(--bg-0); border: 1px solid var(--border); border-radius: 12px; }
+.ex { display: grid; gap: 14px 40px; padding: 18px 20px; }
+.ex + .ex { border-top: 1px solid var(--border-subtle); }
+@media (min-width: 820px) { .ex { grid-template-columns: minmax(0, 1fr) 280px; align-items: center; } }
+.meta { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 13px; color: var(--text-3); }
+.meta a { color: var(--text-2); text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; }
+.meta a:hover { color: var(--accent); }
+.ex h3 { margin: 2px 0 4px; font-size: 16px; line-height: 1.4; font-weight: 600; }
+.ex h3 a { color: var(--text-0); }
+.ex h3 a:hover { color: var(--accent); }
+.ex p { margin: 0; font-size: 14px; color: var(--text-2); max-width: 70ch; }
+.bar { display: flex; gap: 2px; height: 6px; border-radius: 3px; overflow: hidden; }
+.bar i { display: block; min-width: 3px; }
+.bar .r, .key .r { background: var(--accent); } .bar .t, .key .t { background: var(--tests); } .bar .m, .key .m { background: var(--mech); }
+.lines { margin: 7px 0 10px; font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.lines b { color: var(--text-0); font-weight: 600; }
+.go { display: flex; align-items: center; gap: 16px; }
+.lessons { font-size: 13px; font-weight: 500; }
+.btn { font-size: 13px; font-weight: 500; border-radius: 8px; padding: 5px 12px; white-space: nowrap; }
+.btn:hover { text-decoration: none; }
+header .btn { display: inline-block; font-size: 14px; padding: 8px 16px; }
+.btn.primary { color: var(--accent-fg); background: var(--accent); }
 .btn.primary:hover { filter: brightness(1.08); }
-.btn.quiet { color: var(--ink-2); background: var(--well); border: 1px solid var(--line); }
-.btn.quiet:hover { color: var(--ink); border-color: var(--line-2); }
-footer { padding-block: 32px 56px; font-size: 13px; color: var(--ink-3); }
+.list-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 24px; }
+.key { display: flex; gap: 16px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 13px; color: var(--text-2); }
+.key i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+.try { min-width: 0; }
+.try h2 { margin-bottom: 10px; font-size: 14px; }
+.try p { margin: 10px 0 0; font-size: 13px; color: var(--text-2); }
+@media (max-width: 600px) {
+    .btn, header .btn { padding: 10px 16px; font-size: 14px; }
+    .lessons { padding: 10px 0; font-size: 14px; }
+    .ex { padding: 16px; }
+    .list-head h2 { margin-bottom: 4px; }
+    .key { flex-basis: 100%; }
+    .copy { padding: 9px 14px; }
+}
+footer { padding: 36px 0 56px; font-size: 13px; color: var(--text-3); }
 footer p { margin: 0 0 6px; max-width: 80ch; }
 </style>
 </head>
 <body>
 <div class="wrap">
+  <div class="top">
+    <a href="https://github.com/sshah03/perspica"><svg class="logo" viewBox="0 0 159 40" role="img" aria-label="perspica"><g transform="translate(2 2)"><path fill="currentColor" fill-rule="evenodd" d="M4 0H8V2H10V5H26V2H28V0H32V5H30V7H32V9H34V20H36V26H34V28H32V26H30V30H28V32H25V34H27V36H20V33H16V36H9V34H11V32H8V30H6V26H4V28H2V26H0V20H2V9H4V7H6V5H4Z M7 10H14V12H16V19H14V21H7V19H5V12H7Z M22 10H29V12H31V19H29V21H22V19H20V12H22Z M15.5 21.5H20.5V23.5H19V25.5H17V23.5H15.5Z"/><path fill="#FF525F" d="M7.5 14.5H13.5V16.5H7.5Z"/><path fill="#00BE70" d="M24.5 12.5H26.5V14.5H28.5V16.5H26.5V18.5H24.5V16.5H22.5V14.5H24.5Z"/><g fill="currentColor" fill-rule="evenodd"><path transform="translate(40 11)" d="M0 0H12V2H14V13H12V15H4V21H0Z M4 4V11H10V4Z"/><path transform="translate(56 11)" d="M2 0H12V2H14V10H4V12H14V16H2V14H0V2H2Z M4 4V6H10V4Z"/><path transform="translate(72 11)" d="M0 0H4V2L6 0H11V2H13V6H9V4H6V6H4V16H0Z"/><path transform="translate(87 11)" d="M2 0H12V4H4V6H11V8H13V14H11V16H0V12H9V10H2V8H0V2H2Z"/><path transform="translate(102 11)" d="M0 0H12V2H14V13H12V15H4V21H0Z M4 4V11H10V4Z"/><path transform="translate(119 11)" d="M0 -6H4V-2H0Z M0 0H4V16H0Z"/><path transform="translate(125 11)" d="M2 0H12V2H14V6H10V4H4V12H10V10H14V14H12V16H2V14H0V2H2Z"/><path transform="translate(141 11)" d="M2 0H12V2H14V16H2V14H0V8H2V6H10V4H2Z M4 10V12H10V10Z"/></g></g></svg></a>
+    <nav><a href="https://github.com/sshah03/perspica">GitHub</a></nav>
+  </div>
   <header>
     <div>
-      <div class="brand">
-        <svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke-linecap="round" transform="translate(1.4 -1)"><path stroke="currentColor" stroke-width="2.8" d="M7.6 13.8V28.4"/><circle stroke="currentColor" stroke-width="2.8" cx="15.2" cy="13.8" r="7.6"/><path stroke="#58a6ff" stroke-width="3" d="M11.3 13.8h7.8"/></g></svg>
-        <a href="https://github.com/sshah03/perspica">perspica</a><span class="beta">beta</span>
-      </div>
-      <h1>See how perspica reviews 12 real pull requests</h1>
-      <p class="lede">perspica lays out a pull request so you can read it in order: changes grouped by what they do, moves and formatting set aside, and notes on what to check. Learn explains the ideas behind the change.</p>
+    <h1>12 pull request reviews</h1>
+    <p>perspica runs locally on a Git repository. It groups changes by what they do, separates moves and formatting, and shows what to check before merging. These reviews are of merged pull requests from open source projects.</p>
+    <a class="btn primary" href="#examples">Jump to the examples</a>
     </div>
     <aside class="try">
-      <h2>Try it on your own pull request</h2>
-      <div class="cmd"><span>cargo install perspica</span><button class="copy" type="button">Copy</button></div>
-      <div class="cmd"><span>perspica --pr 123 --web</span><button class="copy" type="button">Copy</button></div>
-      <p>Run the second one in your repo. Homebrew and other ways to install are in the <a href="https://github.com/sshah03/perspica#install">README</a>.</p>
+      <h2>Run it on your own pull request</h2>
+      <div class="cmds">
+        <div class="cmd"><span>cargo install perspica</span><button class="copy" type="button">Copy</button></div>
+        <div class="cmd"><span>perspica --pr 123 --web</span><button class="copy" type="button">Copy</button></div>
+      </div>
+      <p>Run the second one in your repository. It needs the <code>gh</code> CLI. The <a href="https://github.com/sshah03/perspica#install">README</a> has other ways to install.</p>
     </aside>
   </header>
 
-  <section>
-    <h2 class="section">What's in each example</h2>
-    <p class="section-lede">Every example opens on the review, with Learn one tab over. Both are from pallets/flask#5818.</p>
-    <div class="tour">
-      <figure class="shot">
-        <a href="examples/flask-5818.html"><picture><source srcset="img/review-dark.webp" media="(prefers-color-scheme: dark)"><img src="img/review-light.webp" alt="The review" loading="lazy" width="1400" height="853"></picture></a>
-        <figcaption><b>The review</b><span>The change, grouped by intent and put in reading order, with moves and formatting set aside. Notes say what to check before merging.</span></figcaption>
-      </figure>
-      <figure class="shot">
-        <a href="examples/flask-5818.html#area=learn&amp;concept=c1"><picture><source srcset="img/learn-dark.webp" media="(prefers-color-scheme: dark)"><img src="img/learn-light.webp" alt="Learn" loading="lazy" width="1400" height="853"></picture></a>
-        <figcaption><b>Learn</b><span>The ideas you need to judge the change, each with an interactive figure and a quiz. Every lesson is checked against the code.</span></figcaption>
-      </figure>
-    </div>
-  </section>
+  <a class="shot" href="examples/flask-5818.html"><picture>
+    <source srcset="img/phone-dark.webp" media="(max-width: 600px) and (prefers-color-scheme: dark)">
+    <source srcset="img/phone-light.webp" media="(max-width: 600px)">
+    <source srcset="img/wide-dark.webp" media="(prefers-color-scheme: dark)">
+    <img src="img/wide-light.webp" alt="The Flask review in the viewer, with a summary, notes to check before merging and the first change">
+  </picture></a>
 
-  <section>
-    <h2 class="section">The examples</h2>
-    <p class="section-lede">Popular open source projects, one merged pull request each, with what perspica pointed out.</p>
+  <section id="examples">
+    <div class="list-head">
+      <h2>Examples</h2>
+      <ul class="key" aria-label="Line counts"><li><i class="r"></i>to review</li><li><i class="t"></i>in tests</li><li><i class="m"></i>mechanical</li></ul>
+    </div>
     <ul class="list">
       <li class="ex">
         <div>
-          <div class="ex-meta"><span class="lang">TSX</span><span class="repo">pmndrs/react-three-fiber</span><a class="repo" href="https://github.com/pmndrs/react-three-fiber/pull/4008">#4008</a></div>
-          <h3><a href="examples/react-three-fiber-4008.html">refactor(fiber): clarify v9 core domain boundaries</a></h3>
-          <p>393 of the 545 changed lines are moves and reformatting. You only need to read 152.</p>
-        </div>
-        <div class="ex-side">
-          <span class="read"><b>152</b> of 545 lines to read</span>
-          <a class="btn primary" href="examples/react-three-fiber-4008.html">Open the review</a><a class="btn quiet" href="examples/react-three-fiber-4008.html#area=learn&amp;concept=c1">2 lessons</a>
-        </div>
-      </li>
-      <li class="ex">
-        <div>
-          <div class="ex-meta"><span class="lang">Rust</span><span class="repo">BurntSushi/ripgrep</span><a class="repo" href="https://github.com/BurntSushi/ripgrep/pull/3189">#3189</a></div>
-          <h3><a href="examples/ripgrep-3189.html">ignore: fix global gitignore bug that arises with absolute paths</a></h3>
-          <p>Flags that <code>--ignore-file</code> still uses the process directory, because <code>add_ignore</code> runs before <code>current_dir</code>.</p>
-        </div>
-        <div class="ex-side">
-          <span class="read"><b>109</b> of 224 lines to read</span>
-          <a class="btn primary" href="examples/ripgrep-3189.html">Open the review</a><a class="btn quiet" href="examples/ripgrep-3189.html#area=learn&amp;concept=c1">2 lessons</a>
-        </div>
-      </li>
-      <li class="ex">
-        <div>
-          <div class="ex-meta"><span class="lang">Python</span><span class="repo">pallets/flask</span><a class="repo" href="https://github.com/pallets/flask/pull/5818">#5818</a></div>
+          <div class="meta"><a href="https://github.com/pallets/flask/pull/5818">pallets/flask#5818</a><span>Python</span></div>
           <h3><a href="examples/flask-5818.html">pass context through dispatch methods</a></h3>
-          <p>Flags that <code>update_template_context</code> was left out of the compat list.</p>
+          <p>Subclasses that override <code>update_template_context</code> with the old signature get a <code>TypeError</code>.</p>
         </div>
-        <div class="ex-side">
-          <span class="read"><b>197</b> of 239 lines to read</span>
-          <a class="btn primary" href="examples/flask-5818.html">Open the review</a><a class="btn quiet" href="examples/flask-5818.html#area=learn&amp;concept=c1">3 lessons</a>
+        <div>
+          <div class="bar" aria-hidden="true"><i class="r" style="flex:197"></i><i class="t" style="flex:10"></i><i class="m" style="flex:32"></i></div>
+          <div class="lines"><b>197</b> of 239 lines to review</div>
+          <div class="go"><a class="btn primary" href="examples/flask-5818.html">Open review</a><a class="lessons" href="examples/flask-5818.html#area=learn&amp;concept=c1">3 lessons</a></div>
         </div>
       </li>
       <li class="ex">
         <div>
-          <div class="ex-meta"><span class="lang">Scala</span><span class="repo">typelevel/fs2</span><a class="repo" href="https://github.com/typelevel/fs2/pull/3681">#3681</a></div>
-          <h3><a href="examples/fs2-3681.html">feature: support process stream redirection and error stream merging </a></h3>
-          <p>Flags that <code>Discard</code> on stdin breaks on the JVM.</p>
+          <div class="meta"><a href="https://github.com/pmndrs/react-three-fiber/pull/4008">pmndrs/react-three-fiber#4008</a><span>TSX</span></div>
+          <h3><a href="examples/react-three-fiber-4008.html">refactor(fiber): clarify v9 core domain boundaries</a></h3>
+          <p>Most of the diff is code moving between files. Two files now have the same <code>attempt</code> function.</p>
         </div>
-        <div class="ex-side">
-          <span class="read"><b>200</b> of 416 lines to read</span>
-          <a class="btn primary" href="examples/fs2-3681.html">Open the review</a><a class="btn quiet" href="examples/fs2-3681.html#area=learn&amp;concept=c1">2 lessons</a>
+        <div>
+          <div class="bar" aria-hidden="true"><i class="r" style="flex:152"></i><i class="m" style="flex:393"></i></div>
+          <div class="lines"><b>152</b> of 545 lines to review</div>
+          <div class="go"><a class="btn primary" href="examples/react-three-fiber-4008.html">Open review</a><a class="lessons" href="examples/react-three-fiber-4008.html#area=learn&amp;concept=c1">2 lessons</a></div>
         </div>
       </li>
       <li class="ex">
         <div>
-          <div class="ex-meta"><span class="lang">Java</span><span class="repo">jhy/jsoup</span><a class="repo" href="https://github.com/jhy/jsoup/pull/2618">#2618</a></div>
+          <div class="meta"><a href="https://github.com/BurntSushi/ripgrep/pull/3189">BurntSushi/ripgrep#3189</a><span>Rust</span></div>
+          <h3><a href="examples/ripgrep-3189.html">ignore: fix global gitignore bug that arises with absolute paths</a></h3>
+          <p><code>--ignore-file</code> still uses the process directory, because <code>add_ignore</code> runs before <code>current_dir</code>.</p>
+        </div>
+        <div>
+          <div class="bar" aria-hidden="true"><i class="r" style="flex:109"></i><i class="t" style="flex:17"></i><i class="m" style="flex:98"></i></div>
+          <div class="lines"><b>109</b> of 224 lines to review</div>
+          <div class="go"><a class="btn primary" href="examples/ripgrep-3189.html">Open review</a><a class="lessons" href="examples/ripgrep-3189.html#area=learn&amp;concept=c1">2 lessons</a></div>
+        </div>
+      </li>
+      <li class="ex">
+        <div>
+          <div class="meta"><a href="https://github.com/jhy/jsoup/pull/2618">jhy/jsoup#2618</a><span>Java</span></div>
           <h3><a href="examples/jsoup-2618.html">Fixed HTML parser edge cases and streamlined node insertion</a></h3>
-          <p>Tests reach all 20 changed functions.</p>
+          <p>Misplaced text inside a table now appears before the table. The changed tests reach all 20 changed functions.</p>
         </div>
-        <div class="ex-side">
-          <span class="read"><b>158</b> of 302 lines to read</span>
-          <a class="btn primary" href="examples/jsoup-2618.html">Open the review</a><a class="btn quiet" href="examples/jsoup-2618.html#area=learn&amp;concept=c1">2 lessons</a>
+        <div>
+          <div class="bar" aria-hidden="true"><i class="r" style="flex:158"></i><i class="t" style="flex:71"></i><i class="m" style="flex:73"></i></div>
+          <div class="lines"><b>158</b> of 302 lines to review</div>
+          <div class="go"><a class="btn primary" href="examples/jsoup-2618.html">Open review</a><a class="lessons" href="examples/jsoup-2618.html#area=learn&amp;concept=c1">2 lessons</a></div>
         </div>
       </li>
       <li class="ex">
         <div>
-          <div class="ex-meta"><span class="lang">Java</span><span class="repo">apache/spark</span><a class="repo" href="https://github.com/apache/spark/pull/59118">#59118</a></div>
+          <div class="meta"><a href="https://github.com/apache/spark/pull/59118">apache/spark#59118</a><span>Java</span></div>
           <h3><a href="examples/spark-59118.html">[SPARK-59831][SQL] Validate bounds in the vectorized BYTE_STREAM_SPLIT reader</a></h3>
-          <p>Tests reach 30 of the 31 changed functions.</p>
+          <p>The reader now rejects pages with leftover bytes. The changed tests reach 30 of the 31 changed functions.</p>
         </div>
-        <div class="ex-side">
-          <span class="read"><b>87</b> of 633 lines to read</span>
-          <a class="btn primary" href="examples/spark-59118.html">Open the review</a><a class="btn quiet" href="examples/spark-59118.html#area=learn&amp;concept=c1">3 lessons</a>
+        <div>
+          <div class="bar" aria-hidden="true"><i class="r" style="flex:87"></i><i class="t" style="flex:423"></i><i class="m" style="flex:123"></i></div>
+          <div class="lines"><b>87</b> of 633 lines to review</div>
+          <div class="go"><a class="btn primary" href="examples/spark-59118.html">Open review</a><a class="lessons" href="examples/spark-59118.html#area=learn&amp;concept=c1">3 lessons</a></div>
         </div>
       </li>
       <li class="ex">
         <div>
-          <div class="ex-meta"><span class="lang">JavaScript</span><span class="repo">sindresorhus/execa</span><a class="repo" href="https://github.com/sindresorhus/execa/pull/1251">#1251</a></div>
+          <div class="meta"><a href="https://github.com/sindresorhus/execa/pull/1251">sindresorhus/execa#1251</a><span>JavaScript</span></div>
           <h3><a href="examples/execa-1251.html">Move away from <code>cross-spawn</code></a></h3>
-          <p>Flags that line breaks in arguments now throw on Windows, which the PR doesn't mention.</p>
+          <p>On Windows, running a batch file without a shell now rejects arguments with line breaks.</p>
         </div>
-        <div class="ex-side">
-          <span class="read"><b>132</b> of 548 lines to read</span>
-          <a class="btn primary" href="examples/execa-1251.html">Open the review</a><a class="btn quiet" href="examples/execa-1251.html#area=learn&amp;concept=c1">2 lessons</a>
+        <div>
+          <div class="bar" aria-hidden="true"><i class="r" style="flex:132"></i><i class="t" style="flex:227"></i><i class="m" style="flex:189"></i></div>
+          <div class="lines"><b>132</b> of 548 lines to review</div>
+          <div class="go"><a class="btn primary" href="examples/execa-1251.html">Open review</a><a class="lessons" href="examples/execa-1251.html#area=learn&amp;concept=c1">2 lessons</a></div>
         </div>
       </li>
       <li class="ex">
         <div>
-          <div class="ex-meta"><span class="lang">C</span><span class="repo">jqlang/jq</span><a class="repo" href="https://github.com/jqlang/jq/pull/3539">#3539</a></div>
+          <div class="meta"><a href="https://github.com/jqlang/jq/pull/3539">jqlang/jq#3539</a><span>C</span></div>
           <h3><a href="examples/jq-3539.html">fix(jv): guard deep structural equality recursion</a></h3>
-          <p>Flags that the new depth limit also changes sort, group and unique, which the PR doesn't mention.</p>
+          <p>The new depth limit also applies to <code>sort</code>, <code>group_by</code> and <code>unique</code>.</p>
         </div>
-        <div class="ex-side">
-          <span class="read"><b>169</b> of 208 lines to read</span>
-          <a class="btn primary" href="examples/jq-3539.html">Open the review</a><a class="btn quiet" href="examples/jq-3539.html#area=learn&amp;concept=c1">2 lessons</a>
+        <div>
+          <div class="bar" aria-hidden="true"><i class="r" style="flex:169"></i><i class="t" style="flex:17"></i><i class="m" style="flex:22"></i></div>
+          <div class="lines"><b>169</b> of 208 lines to review</div>
+          <div class="go"><a class="btn primary" href="examples/jq-3539.html">Open review</a><a class="lessons" href="examples/jq-3539.html#area=learn&amp;concept=c1">2 lessons</a></div>
         </div>
       </li>
       <li class="ex">
         <div>
-          <div class="ex-meta"><span class="lang">Go</span><span class="repo">junegunn/fzf</span><a class="repo" href="https://github.com/junegunn/fzf/pull/4891">#4891</a></div>
+          <div class="meta"><a href="https://github.com/junegunn/fzf/pull/4891">junegunn/fzf#4891</a><span>Go</span></div>
           <h3><a href="examples/fzf-4891.html">Restore bracketed paste mode instead of forcing it off</a></h3>
-          <p>Flags that the new 500ms startup timeout isn't in the PR title.</p>
+          <p>At startup, fzf can now wait up to 500 ms for a terminal that doesn't reply.</p>
         </div>
-        <div class="ex-side">
-          <span class="read"><b>119</b> of 247 lines to read</span>
-          <a class="btn primary" href="examples/fzf-4891.html">Open the review</a><a class="btn quiet" href="examples/fzf-4891.html#area=learn&amp;concept=c1">2 lessons</a>
+        <div>
+          <div class="bar" aria-hidden="true"><i class="r" style="flex:119"></i><i class="t" style="flex:19"></i><i class="m" style="flex:109"></i></div>
+          <div class="lines"><b>119</b> of 247 lines to review</div>
+          <div class="go"><a class="btn primary" href="examples/fzf-4891.html">Open review</a><a class="lessons" href="examples/fzf-4891.html#area=learn&amp;concept=c1">2 lessons</a></div>
         </div>
       </li>
       <li class="ex">
         <div>
-          <div class="ex-meta"><span class="lang">TypeScript</span><span class="repo">honojs/hono</span><a class="repo" href="https://github.com/honojs/hono/pull/5237">#5237</a></div>
+          <div class="meta"><a href="https://github.com/honojs/hono/pull/5237">honojs/hono#5237</a><span>TypeScript</span></div>
           <h3><a href="examples/hono-5237.html">refactor: Reduce TrieRouter bundle size without a meaningful performance regression</a></h3>
-          <p>Flags that <code>Node.insert</code> no longer returns the node, which can break outside callers.</p>
+          <p><code>Node.insert</code> no longer returns the node, so callers that use it will break.</p>
         </div>
-        <div class="ex-side">
-          <span class="read"><b>111</b> of 146 lines to read</span>
-          <a class="btn primary" href="examples/hono-5237.html">Open the review</a><a class="btn quiet" href="examples/hono-5237.html#area=learn&amp;concept=c1">2 lessons</a>
+        <div>
+          <div class="bar" aria-hidden="true"><i class="r" style="flex:111"></i><i class="t" style="flex:15"></i><i class="m" style="flex:20"></i></div>
+          <div class="lines"><b>111</b> of 146 lines to review</div>
+          <div class="go"><a class="btn primary" href="examples/hono-5237.html">Open review</a><a class="lessons" href="examples/hono-5237.html#area=learn&amp;concept=c1">2 lessons</a></div>
         </div>
       </li>
       <li class="ex">
         <div>
-          <div class="ex-meta"><span class="lang">C#</span><span class="repo">jellyfin/jellyfin</span><a class="repo" href="https://github.com/jellyfin/jellyfin/pull/18090">#18090</a></div>
+          <div class="meta"><a href="https://github.com/jellyfin/jellyfin/pull/18090">jellyfin/jellyfin#18090</a><span>C#</span></div>
           <h3><a href="examples/jellyfin-18090.html">Reconcile missing episodes by episode, not by number</a></h3>
-          <p>53 of the 215 changed lines are mechanical and 77 are tests, so 85 are left to read.</p>
+          <p>Missing episodes are now matched by provider ID, even when the episode numbers differ.</p>
         </div>
-        <div class="ex-side">
-          <span class="read"><b>85</b> of 215 lines to read</span>
-          <a class="btn primary" href="examples/jellyfin-18090.html">Open the review</a><a class="btn quiet" href="examples/jellyfin-18090.html#area=learn&amp;concept=c1">2 lessons</a>
+        <div>
+          <div class="bar" aria-hidden="true"><i class="r" style="flex:85"></i><i class="t" style="flex:77"></i><i class="m" style="flex:53"></i></div>
+          <div class="lines"><b>85</b> of 215 lines to review</div>
+          <div class="go"><a class="btn primary" href="examples/jellyfin-18090.html">Open review</a><a class="lessons" href="examples/jellyfin-18090.html#area=learn&amp;concept=c1">2 lessons</a></div>
         </div>
       </li>
       <li class="ex">
         <div>
-          <div class="ex-meta"><span class="lang">Kotlin</span><span class="repo">square/okhttp</span><a class="repo" href="https://github.com/square/okhttp/pull/9656">#9656</a></div>
-          <h3><a href="examples/okhttp-9656.html">Handle unsupported AliasMode records</a></h3>
-          <p>Flags that an unexpected question type now throws on the DNS callback thread.</p>
+          <div class="meta"><a href="https://github.com/typelevel/fs2/pull/3681">typelevel/fs2#3681</a><span>Scala</span></div>
+          <h3><a href="examples/fs2-3681.html">feature: support process stream redirection and error stream merging</a></h3>
+          <p>On the JVM, <code>Discard</code> opens stdin for writing, which Java rejects.</p>
         </div>
-        <div class="ex-side">
-          <span class="read"><b>31</b> of 158 lines to read</span>
-          <a class="btn primary" href="examples/okhttp-9656.html">Open the review</a><a class="btn quiet" href="examples/okhttp-9656.html#area=learn&amp;concept=c1">2 lessons</a>
+        <div>
+          <div class="bar" aria-hidden="true"><i class="r" style="flex:200"></i><i class="t" style="flex:85"></i><i class="m" style="flex:131"></i></div>
+          <div class="lines"><b>200</b> of 416 lines to review</div>
+          <div class="go"><a class="btn primary" href="examples/fs2-3681.html">Open review</a><a class="lessons" href="examples/fs2-3681.html#area=learn&amp;concept=c1">2 lessons</a></div>
+        </div>
+      </li>
+      <li class="ex">
+        <div>
+          <div class="meta"><a href="https://github.com/square/okhttp/pull/9656">square/okhttp#9656</a><span>Kotlin</span></div>
+          <h3><a href="examples/okhttp-9656.html">Handle unsupported AliasMode records</a></h3>
+          <p>An unexpected DNS question type throws on the callback thread.</p>
+        </div>
+        <div>
+          <div class="bar" aria-hidden="true"><i class="r" style="flex:31"></i><i class="t" style="flex:87"></i><i class="m" style="flex:40"></i></div>
+          <div class="lines"><b>31</b> of 158 lines to review</div>
+          <div class="go"><a class="btn primary" href="examples/okhttp-9656.html">Open review</a><a class="lessons" href="examples/okhttp-9656.html#area=learn&amp;concept=c1">2 lessons</a></div>
         </div>
       </li>
     </ul>
   </section>
 
   <footer>
-    <p>Reading order, mechanical changes and test reach come from perspica on its own. Summaries, notes and Learn lessons come from Claude Opus 5.5, and each lesson is checked against the code before it's shown. perspica is in beta, so expect rough edges.</p>
-    <p>Made with <a href="https://github.com/sshah03/perspica">perspica</a>. The code belongs to each project.</p>
+    <p>Claude Opus 5.5 wrote the summaries, notes and lessons, and grouped the changes. The rest comes from perspica without a model.</p>
   </footer>
 </div>
 <script>
