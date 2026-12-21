@@ -649,6 +649,12 @@ body.wrap .hunk { min-width: 0; }
 .toast { background: var(--bg-1); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius); padding: 9px 12px; box-shadow: var(--shadow); font-size: var(--font-size-sm); color: var(--text-1); display: flex; gap: 10px; align-items: flex-start; }
 .toast.error { border-left-color: var(--diff-del-fg); }
 .toast.ok { border-left-color: var(--risk-low); }
+/* Stays below the messages that come and go */
+#stale-notice { order: 1; flex-direction: column; gap: 10px; min-width: 260px; }
+.stale-text { display: grid; gap: 3px; }
+.stale-text strong { font-weight: 500; color: var(--text-0); }
+.stale-text .where { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.stale-actions { display: flex; justify-content: flex-end; gap: 8px; align-self: stretch; }
 .toast .x { margin-left: auto; background: none; border: none; color: var(--text-3); cursor: pointer; }
 
 .modal { position: fixed; inset: 0; z-index: 150; display: flex; align-items: center; justify-content: center; padding: 16px; }

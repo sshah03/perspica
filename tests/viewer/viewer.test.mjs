@@ -125,3 +125,62 @@ test('o shows one section and Escape shows them all', async () => {
     assert.equal(await page.run(shown), all);
     assert.deepEqual(page.errors, []);
 });
+
+const notice = () => page.run(`document.getElementById('stale-notice')?.innerText || ''`);
+/** Coming back to the tab checks at once, so the tests don't wait for the next regular check. */
+const waitForNotice = () => page.until(`document.dispatchEvent(new Event('visibilitychange')), !!document.getElementById('stale-notice')`, 'the notice');
+const TAX = fn('add_tax', 'rate = 2', 'order.total * rate').replace('(order)', '(order, region)');
+
+test('says when the code has changed, and refreshes in place', async () => {
+    // Come back to the change being read, though the lines above it have moved.
+    await page.run(`jumpToFile(fileByPath.get('shop/ship.py'))`);
+    await page.key('j');
+    await page.until(`location.hash.includes('at=')`, 'the place in the URL');
+    const reading = await page.run('S.data.files[+order[S.currentHunk].split(":")[0]].new_path');
+    write('shop/tax.py', '# Rates by region\n' + TAX.replace('rate = 2', 'rate = 3'));
+    write('shop/new.py', 'def added():\n    return 1\n');
+    try {
+        await waitForNotice();
+        assert.match(await notice(), /The code has changed\s+shop\/new\.py and 1 other file/);
+        assert.equal(await page.run(`S.data.files.some(f => f.new_path === 'shop/new.py')`), false, 'nothing moves until you refresh');
+        await page.click(`[data-stale="refresh"]`);
+        assert.equal(await page.run(`S.data.files.some(f => f.new_path === 'shop/new.py')`), true);
+        assert.equal(await page.run('S.data.files[+order[S.currentHunk].split(":")[0]].new_path'), reading);
+        assert.equal(await notice(), '');
+        assert.deepEqual(page.errors, []);
+
+        // A tab from before the refresh can't ask for anything that needs the current code.
+        const old = await fetch(url + '/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Perspica-Key': '0000000000000000' }, body: '{}' });
+        assert.equal(old.status, 409);
+    } finally {
+        write('shop/tax.py', TAX);
+        rmSync(join(repo, 'shop/new.py'));
+        await fetch(url + '/api/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    }
+});
+
+test('Not now hides the notice, and undoing the edit needs no refresh', async () => {
+    write('shop/tax.py', TAX.replace('rate = 2', 'rate = 4'));
+    await waitForNotice();
+    await page.run(`document.querySelector('[data-stale="later"]').click()`);
+    assert.equal(await notice(), '');
+    write('shop/tax.py', TAX);
+    const now = await (await fetch(url + '/api/changed')).json();
+    assert.equal(now.key, await page.run('S.data.key'));
+    assert.deepEqual(now.files, []);
+});
+
+test('committing or touching the code that is open is not a change', async () => {
+    const changed = async () => (await (await fetch(url + '/api/changed')).json()).key !== await page.run('S.data.key');
+    const edited = TAX.replace('rate = 2', 'rate = 5');
+    write('shop/tax.py', edited);
+    assert.equal(await changed(), true);
+    await fetch(url + '/api/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    await page.reload();
+    assert.equal(await changed(), false);
+    git('commit', '-qam', 'New rate');
+    assert.equal(await changed(), false, 'after a commit');
+    write('shop/tax.py', edited);
+    write('shop/report.py', 'from shop.tax import add_tax\n\n\ndef report(order):\n    return add_tax(order)\n');
+    assert.equal(await changed(), false, 'after writing the same text');
+});

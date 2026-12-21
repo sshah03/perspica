@@ -64,7 +64,12 @@ fn input<'a>(multi: &'a MultiFileResult, sources: &'a [(String, String, String)]
 /// Identifies a diff by every file's paths and contents. Stable across runs (FNV-1a, not
 /// std's hasher). It leaves out the perspica version, so saved work outlives an upgrade.
 pub fn key(multi: &MultiFileResult) -> String {
-    fnv(multi.files.iter().flat_map(|f| [&f.old_path, &f.new_path, &f.old_source, &f.new_source]))
+    key_of(multi.files.iter().map(|f| [&f.old_path, &f.new_path, &f.old_source, &f.new_source]))
+}
+
+/// The same, from each file's old path, new path, old text and new text.
+pub fn key_of<'a>(files: impl Iterator<Item = [&'a String; 4]>) -> String {
+    fnv(files.flatten())
 }
 
 /// Identifies what's being reviewed (a pull request, a branch against its base), however its code changes.
@@ -120,6 +125,15 @@ pub fn load(key: &str, multi: &MultiFileResult) -> Option<SavedAnalysis> {
     let sources = multi.file_sources();
     s.groups = intel::remap_groups(&s.groups, &s.entries, &input(multi, &sources))?;
     Some(s)
+}
+
+/// Puts everything saved for this diff in the result: the analysis, the lessons and the decisions.
+pub fn restore(key: &str, multi: &mut MultiFileResult) {
+    if let Some(s) = load(key, multi) {
+        apply(multi, s);
+    }
+    multi.learn = load_learn(key);
+    multi.decisions = load_decisions(key);
 }
 
 pub fn save(key: &str, analysis: &SavedAnalysis) {

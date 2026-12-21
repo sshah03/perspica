@@ -133,6 +133,7 @@ async function init() {
     setupSidebarResize();
     restoreFromUrl(hash.get('at'));
     if (!S.static) loadPr();
+    watchForChanges();
     if (hash.get('area') === 'learn') { S.concept = hash.get('concept'); setArea('learn'); }
     if (hash.get('area') === 'decisions') { S.topic = hash.get('topic'); setArea('decisions'); }
 }
@@ -145,6 +146,11 @@ function restoreFromUrl(at) {
     if (fi === undefined) return;
     let hi = findHunkAt(fi, +m[2], 'new');
     if (hi < 0) hi = findHunkAt(fi, +m[2], 'old');
+    // The lines may have moved since: take the change nearest to it.
+    if (hi < 0) {
+        const away = h => Math.abs((h.new_range.start || h.old_range.start) - m[2]);
+        hi = S.data.results[fi].hunks.reduce((best, h, i, all) => best < 0 || away(h) < away(all[best]) ? i : best, -1);
+    }
     if (hi < 0) return;
     instantScroll = true;
     try { revealHunk(fi, hi, null, false); } finally { instantScroll = false; }
@@ -1925,7 +1931,7 @@ function saveProgress() {
 function sendProgress() {
     clearTimeout(progressTimer);
     progressTimer = 0;
-    fetch('/api/progress', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ progress: S.progress }), keepalive: true }).catch(() => {});
+    return postJson('/api/progress', { progress: S.progress, review: S.data.review }, { keepalive: true }).catch(() => {});
 }
 window.addEventListener('pagehide', () => { if (progressTimer) sendProgress(); });
 
@@ -2042,7 +2048,7 @@ function showSetup(note = '', forLearn = false) {
 
 async function checkForLlm(forLearn = false) {
     try {
-        const resp = await fetch('/api/llm/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const resp = await postJson('/api/llm/check', {});
         const cap = await resp.json();
         if (!resp.ok) throw new Error(cap.error || `HTTP ${resp.status}`);
         S.data.capabilities = cap;
@@ -2158,7 +2164,7 @@ async function runAnalysis({ model, depth, full }) {
     tick();
     const timer = setInterval(tick, 1000);
     try {
-        const resp = await fetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model, depth, full: !!full }) });
+        const resp = await postJson('/api/analyze', { model, depth, full: !!full });
         const result = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
         if (!resp.ok || result.error) throw new Error(result.error || `HTTP ${resp.status}`);
         S.data.intent_groups = result.groups;
@@ -2839,7 +2845,7 @@ async function runDecisions(model) {
     renderHeader();
     if (S.area === 'decisions') { renderSidebar(); renderDecisions(); }
     try {
-        const resp = await fetch('/api/decisions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }) });
+        const resp = await postJson('/api/decisions', { model });
         const r = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
         if (!resp.ok || r.error) throw new Error(r.error || `HTTP ${resp.status}`);
         S.data.decisions = r.decisions;
@@ -2937,7 +2943,7 @@ function lintFigure(html) {
  *  only while the first one helped. */
 async function tidyFigure(c, model) {
     let html = c.lesson.interactive.html, problems = await lintFigure(html), better = null;
-    const post = body => fetch('/api/learn/layout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ concept: c.id, ...body }) })
+    const post = body => postJson('/api/learn/layout', { concept: c.id, ...body })
         .then(resp => resp.json().then(r => resp.ok ? r : null, () => null)).catch(() => null);
     for (let round = 0; round < 2 && problems.length; round++) {
         const busy = S.learnBusy[c.id];
@@ -2993,7 +2999,7 @@ async function runLearn(concept, model) {
     renderHeader();
     if (S.area === 'learn') { renderSidebar(); if (shown()) renderLearn(); }
     try {
-        const resp = await fetch('/api/learn', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model, full: !!saved.full, concept, text_only: !!saved.text }) });
+        const resp = await postJson('/api/learn', { model, full: !!saved.full, concept, text_only: !!saved.text });
         const r = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
         if (!resp.ok || r.error) throw new Error(r.error || `HTTP ${resp.status}`);
         if (concept) {
@@ -3379,15 +3385,88 @@ function toast(msg, kind = '', ms = 4500) {
     el.innerHTML = `<span>${esc(msg)}</span><button class="x" aria-label="Dismiss">✕</button>`;
     el.querySelector('.x').onclick = () => el.remove();
     area.appendChild(el);
-    while (area.children.length > 3) area.firstChild.remove();
+    [...area.querySelectorAll('.toast:not(#stale-notice)')].slice(0, -3).forEach(old => old.remove());
     setTimeout(() => el.remove(), ms);
+}
+
+/** Send JSON to the server. It says which code the page shows, since another tab may have refreshed the review. */
+function postJson(path, body, options = {}) {
+    return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Perspica-Key': S.data?.key || '' }, body: JSON.stringify(body), ...options });
+}
+
+// --- When the code changes while the review is open ---
+const CHECK_EVERY = 4000;
+const stale = {
+    last: null,        // the code as of the last check, which has to hold still before the notice shows
+    dismissed: null,   // the code that was there when the notice was dismissed
+    quietUntil: 0,     // and how long to leave it at that, since an agent may be writing more
+};
+
+function watchForChanges() {
+    if (S.static || !S.data.can_change) return;
+    const check = async () => {
+        if (document.hidden) return;
+        let now;
+        try { now = await (await fetch('/api/changed')).json(); } catch { return; }
+        if (!now.key) return;
+        const steady = now.key === stale.last;
+        stale.last = now.key;
+        if (now.key === S.data.key) { document.getElementById('stale-notice')?.remove(); return; }
+        if (!steady || now.key === stale.dismissed || Date.now() < stale.quietUntil) return;
+        showStale(now);
+    };
+    const loop = () => setTimeout(async () => { await check(); loop(); }, CHECK_EVERY);
+    check().then(loop);
+    document.addEventListener('visibilitychange', check);
+}
+
+function showStale(now) {
+    const n = now.files.length, first = now.files[0];
+    const where = !n ? '' : `<span class="where">${esc(first)}</span>${n > 1 ? ` and ${n - 1} other file${pl(n - 1)}` : ''}`;
+    const kept = [hasLlmGroups() && 'analysis', learnData()?.concepts?.length && 'lessons', S.data.decisions && 'decisions'].filter(Boolean);
+    let el = document.getElementById('stale-notice');
+    if (el?.dataset.key === now.key) return;
+    if (!el) {
+        el = document.createElement('div');
+        el.id = 'stale-notice';
+        el.className = 'toast';
+        el.setAttribute('role', 'status');
+        document.getElementById('toast-area').appendChild(el);
+    }
+    el.dataset.key = now.key;
+    el.innerHTML = `<div class="stale-text"><strong>The code has changed</strong>${where ? `<div>${where}</div>` : ''}${
+        kept.length ? `<div>Your ${kept.join(' and ')} will need another run.</div>` : ''}</div>
+        <div class="stale-actions"><button class="plain-btn" data-stale="later">Not now</button><button class="accent-btn primary" data-stale="refresh">Refresh</button></div>`;
+    el.querySelector('[data-stale="later"]').onclick = () => {
+        stale.dismissed = now.key;
+        stale.quietUntil = Date.now() + 2 * 60 * 1000;
+        el.remove();
+    };
+    el.querySelector('[data-stale="refresh"]').onclick = e => refreshReview(e.currentTarget);
+}
+
+/** Review the code as it is now. The page reloads, and the URL brings you back to where you were. */
+async function refreshReview(btn) {
+    btn.disabled = true;
+    btn.textContent = 'Refreshing…';
+    try {
+        await sendProgress();
+        const resp = await postJson('/api/refresh', {});
+        if (!resp.ok) throw new Error((await resp.json()).error);
+        if (progressTimer) await sendProgress();
+        location.reload();
+    } catch (e) {
+        toast(truncate(e.message || 'Couldn\'t reach perspica. Is it still running?', 300), 'error', 9000);
+        btn.disabled = false;
+        btn.textContent = 'Refresh';
+    }
 }
 
 // --- Posting the review on your pull request ---
 /** The author's quiz answers, kept by the server so a PR comment can carry their first-try score. */
 function saveQuizAnswers(answers) {
     if (S.static || !answers.length) return;
-    fetch('/api/quiz', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answers }) }).catch(() => {});
+    postJson('/api/quiz', { answers, key: S.data.key }).catch(() => {});
 }
 
 /** Answers saved by the server, from `perspica learn` or another browser, for concepts this browser hasn't
@@ -3417,7 +3496,7 @@ function localQuizAnswers() {
 
 async function loadPr(fresh = false) {
     try {
-        const resp = await fetch('/api/pr', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fresh }) });
+        const resp = await postJson('/api/pr', { fresh });
         S.pr = await resp.json();
     } catch { S.pr = null; }
     renderPostButton();
@@ -3504,7 +3583,7 @@ function updatePostPreview() {
             const settings = postSettings();
             // What's posted leaves out choices that can't apply now.
             for (const [id, key] of [['po-concerns', 'concerns'], ['po-lessons', 'lessons'], ['po-score', 'quiz_score'], ['po-ask', 'ask_quiz'], ['po-require', 'require_quiz']]) if (document.getElementById(id)?.disabled) settings[key] = false;
-            const resp = await fetch('/api/pr/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings }) });
+            const resp = await postJson('/api/pr/preview', { settings });
             const p = await resp.json();
             if (seq !== previewSeq) return;
             if (!resp.ok) throw new Error(p.error || `HTTP ${resp.status}`);
@@ -3521,7 +3600,7 @@ async function postComment(pr) {
     for (const [id, key] of [['po-concerns', 'concerns'], ['po-lessons', 'lessons'], ['po-score', 'quiz_score'], ['po-ask', 'ask_quiz'], ['po-require', 'require_quiz']]) if (document.getElementById(id)?.disabled) sent[key] = false;
     // Saved as chosen; sent as it can apply.
     try {
-        const resp = await fetch('/api/pr/post', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings: sent }) });
+        const resp = await postJson('/api/pr/post', { settings: sent });
         const r = await resp.json();
         if (!resp.ok) throw new Error(r.error || `HTTP ${resp.status}`);
         await loadPr();
