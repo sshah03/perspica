@@ -486,7 +486,11 @@ body.sidebar-collapsed #sidebar { display: none; }
 .ov-llm.error { color: var(--diff-del-fg); }
 
 /* Diff content */
-#diff-scroll { padding: 8px 12px 40vh; }
+#diff-scroll { padding: 8px 12px 0; }
+#review-end { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 20px 16px 40vh; font-size: var(--font-size-ui); color: var(--text-2); }
+/* Finishing is about the whole review, not the one section in view. */
+body.focused:not(.since) #review-end > * { visibility: hidden; }
+#review-end .ok-mark { color: var(--risk-low); }
 .section { margin-bottom: 14px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-0); }
 .section-head {
     position: sticky; top: calc(var(--header-h) + var(--nav-h)); z-index: 10;
@@ -496,11 +500,11 @@ body.sidebar-collapsed #sidebar { display: none; }
 /* Drawn behind the header, on the page's color, so code scrolling under it doesn't show past the round corners. */
 .section-head::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--bg-1); border: 1px solid var(--border); border-bottom-color: var(--border-subtle); border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
 /* Focus */
-#focus-bar { display: none; align-items: center; gap: 14px; margin: 16px 8px 14px 16px; font-size: var(--font-size-read); color: var(--text-2); }
+#focus-bar { display: flex; align-items: center; gap: 14px; margin: 16px 8px 14px 16px; font-size: var(--font-size-read); color: var(--text-2); }
 #focus-bar > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #focus-bar b { color: var(--text-0); font-weight: 500; }
-body.focused:not(.area-learn) #focus-bar { display: flex; }
-body.focused #overview, body.focused #diff-scroll > .section:not(.in-focus) { display: none; }
+#focus-bar:empty { display: none; }
+body.focused:not(.since) #overview, body.focused #diff-scroll > .section:not(.in-focus) { display: none; }
 .focus-btn { flex-shrink: 0; padding: 2px 8px; border: none; border-radius: var(--radius-sm); background: none; color: var(--text-3); font: inherit; font-size: var(--font-size-sm); cursor: pointer; }
 .focus-btn:hover { background: var(--bg-2); color: var(--text-0); }
 body.focused .focus-btn { display: none; }
@@ -674,7 +678,7 @@ body.wrap .hunk { min-width: 0; }
 /* Learn */
 #learn-panel { display: none; padding: 20px 24px 30vh; }
 body.area-learn #learn-panel { display: block; }
-body.area-learn #nav-bar, body.area-learn #overview, body.area-learn #diff-scroll,
+body.area-learn #nav-bar, body.area-learn #overview, body.area-learn #diff-scroll, body.area-learn #focus-bar, body.area-learn #review-end,
 body.area-learn #mode-toggle,
 body.area-learn #sidebar-tabs, body.area-learn #toc-filter-wrap { display: none !important; }
 
@@ -809,7 +813,7 @@ body.area-learn #sidebar-tabs, body.area-learn #toc-filter-wrap { display: none 
     .area-tabs { width: auto; min-width: 0; padding-right: 8px; }
     #nav-bar { padding-left: 10px; margin-left: 0; }
     .menu-row:has(#view-toggle) { display: none; }
-    #diff-scroll { padding: 8px 6px 40vh; }
+    #diff-scroll { padding: 8px 6px 0; }
     #overview { padding: 12px 10px 4px; }
     .section-head { flex-wrap: wrap; }
     .focus-btn { display: none; }

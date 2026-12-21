@@ -22,6 +22,8 @@ const S = {
     progress: { v: {}, done: {}, checked: {} }, // what's been reviewed (see Progress), saved per review
     expandedNoise: new Set(), // "fi:hi" hunks the user opened despite hideNoise
     collapsedSections: new Set(),
+    last: null,            // the review finished before this one ({at, hunks, lines}), when there's something new
+    sinceOn: false,        // show only what's new since then
     focus: null,           // the only sections shown ({keys, label}), or null for all
     currentHunk: -1,
     running: false,
@@ -120,6 +122,8 @@ async function init() {
     if (grouped() && !groups.length) { S.mode = 'files'; buildGroups(); }
 
     foldSections();
+    S.sinceOn = !!S.last;
+    S.focus = sinceFocus();
 
     renderHeader();
     renderOverview();
@@ -452,6 +456,10 @@ function renderProgress() {
     el.textContent = `${done}/${total}`;
     el.title = `${done} of ${total} ${bySection ? 'section' : 'file'}${pl(total)} marked as viewed (v)`;
     el.classList.toggle('done', done === total && total > 0);
+    const what = `${bySection ? 'section' : 'file'}${pl(total)}`;
+    document.getElementById('review-end').innerHTML = !total ? '' : done < total
+        ? `<span>${done} of ${total} ${what} viewed</span><button class="plain-btn" data-action="finish-review" title="Mark the rest as viewed. Next time, only what's new is shown">Finish review</button>`
+        : '<span><span class="ok-mark">✓</span> All viewed. When this is updated, you\'ll see only what\'s new.</span>';
 }
 
 function totals() {
@@ -1009,6 +1017,7 @@ function renderMain(keepScroll) {
     // so in-page search (Ctrl+F) finds everything on normal-sized diffs. Very large
     // diffs stay lazy (rendered as they approach the viewport).
     applyFocus();
+    renderProgress();
     const gen = ++renderGeneration;
     pending.slice(0, 4).forEach(b => renderSectionBody(b.closest('.section')));
     let budgetLines = BACKGROUND_RENDER_LINES;
@@ -1193,7 +1202,8 @@ function renderFileBody(fi) {
 
 function isFolded(fi, hi) {
     const h = S.data.results[fi].hunks[hi];
-    return !!h.noise && S.hideNoise && !S.expandedNoise.has(fi + ':' + hi);
+    const k = fi + ':' + hi;
+    return ((!!h.noise && S.hideNoise) || (S.sinceOn && seenBefore(k))) && !S.expandedNoise.has(k);
 }
 
 /** Hunks in order, with runs of 2+ collapsed mechanical hunks folded into one row. */
@@ -1210,10 +1220,10 @@ function renderHunkList(list, withFile) {
 
 function noiseRunHtml(run, withFile) {
     const lines = run.reduce((n, { fi, hi }) => n + S.data.results[fi].hunks[hi].changes.filter(c => c.kind === 'added' || c.kind === 'removed').length, 0);
-    const kinds = [...new Set(run.map(({ fi, hi }) => NOISE_LABEL[S.data.results[fi].hunks[hi].noise] || 'mechanical'))];
+    const kinds = [...new Set(run.map(({ fi, hi }) => S.sinceOn && seenBefore(fi + ':' + hi) ? 'reviewed before' : NOISE_LABEL[S.data.results[fi].hunks[hi].noise] || 'mechanical'))];
     const keys = run.map(({ fi, hi }) => fi + ':' + hi).join(',');
     return `<div class="noise-run" data-run="${keys}" data-with-file="${withFile ? 1 : 0}">
-        <div class="noise-row">${run.length} mechanical changes · ${lines} line${pl(lines)} · ${esc(kinds.join(', '))} <button class="link-btn" data-open-run>show</button></div>
+        <div class="noise-row">${run.length} ${kinds.includes('reviewed before') ? '' : 'mechanical '}changes · ${lines} line${pl(lines)} · ${esc(kinds.join(', '))} <button class="link-btn" data-open-run>show</button></div>
         <div class="run-body">${run.map(({ fi, hi }) => renderHunk(fi, hi, withFile)).join('')}</div>
     </div>`;
 }
@@ -1259,9 +1269,9 @@ function renderHunk(fi, hi, withFile) {
     const lines = `${onNew ? '' : 'old '}L${a}${b > a ? '–' + b : ''}`;
     const chips = hunkChips(h, fi, sameFile ? flow.name || groups[hunkGroup.get(key)].label : '');
     const head = `<div class="hunk-head${fileLink || chips || testTag ? '' : ' bare'}">${fileLink}<span class="hunk-chips">${chips}</span>${testTag}<span class="range" title="${range}">${lines}</span></div>`;
-    const collapsed = h.noise && S.hideNoise && !S.expandedNoise.has(key);
+    const collapsed = isFolded(fi, hi);
     const body = collapsed
-        ? `<div class="noise-row">${n} line${pl(n)} · ${NOISE_LABEL[h.noise] || h.noise} <button class="link-btn" data-show-noise="${key}">show</button></div>`
+        ? `<div class="noise-row">${n} line${pl(n)} · ${S.sinceOn && seenBefore(key) ? 'reviewed before' : NOISE_LABEL[h.noise] || h.noise} <button class="link-btn" data-show-noise="${key}">show</button></div>`
         : (viewMode() === 'split' ? renderSplitRows(fi, h) : renderUnifiedRows(fi, h));
     return `<div class="hunk${h.noise ? ' is-noise' : ''}" id="h-${fi}-${hi}" data-hunk="${key}">${head}${body}</div>`;
 }
@@ -1352,6 +1362,12 @@ function movedTag(c, fi) {
 
 /** The class and label for a quiet line. `run` carries the last label, so a run of lines is labeled once. */
 function rowNoise(c, run, fi) {
+    if (S.sinceOn && !run.compare && S.last.lines.has(c)) {
+        const at = 'seen' + c.kind;
+        if (run.at === at || !(c.content_new ?? c.content_old ?? '').trim()) return [' noise', ''];
+        run.at = at;
+        return [' noise', '<span class="ntag">reviewed before</span>'];
+    }
     if (!c.noise || !S.hideNoise) { run.at = ''; return ['', '']; }
     const blank = !(c.content_new ?? c.content_old ?? '').trim();
     const moved = c.noise === 'moved' ? movedTag(c, fi) : null;
@@ -1364,12 +1380,13 @@ function rowNoise(c, run, fi) {
 
 function renderUnifiedRows(fi, h, oldFi = fi) {
     const lang = fileLang(fi);
-    const items = collapseContext(h.changes);
-    const run = { at: '' };
+    const seen = c => S.sinceOn && !h.compare && c.kind !== 'context' && S.last.lines.has(c);
+    const items = collapseContext(h.changes, seen);
+    const run = { at: '', compare: h.compare };
     let html = '';
     for (let i = 0; i < items.length; i++) {
         const it = items[i];
-        if (it.type === 'gap') { html += `<div class="expand" data-inline-expand>↕ ${it.count} unchanged line${pl(it.count)}</div>`; html += `<div class="hidden" data-inline-lines>${it.changes.map(c => ctxRow(fi, c, lang)).join('')}</div>`; continue; }
+        if (it.type === 'gap') { run.at = ''; html += `<div class="expand" data-inline-expand>↕ ${it.count} ${it.changes.some(seen) ? 'reviewed or unchanged' : 'unchanged'} line${pl(it.count)}</div>`; html += `<div class="hidden" data-inline-lines>${it.changes.map(c => seen(c) ? seenRow(fi, c, lang, oldFi) : ctxRow(fi, c, lang)).join('')}</div>`; continue; }
         const c = it.change;
         if (c.kind === 'context') { run.at = ''; html += ctxRow(fi, c, lang); continue; }
         if (c.kind === 'removed') {
@@ -1403,6 +1420,10 @@ function isSinglePair(items, i) {
     return (!prev || prev.kind !== 'removed') && (!after || after.kind !== 'added');
 }
 
+function seenRow(fi, c, lang, oldFi) {
+    const old = c.kind === 'removed', line = (old ? c.old_span : c.new_span)?.start_line;
+    return row(`${old ? 'del' : 'add'} noise`, old ? line : '', old ? '' : line, old ? '−' : '+', hl(old ? oldFi : fi, old ? 'old' : 'new', line, old ? c.content_old : c.content_new, lang), '', (old ? 'o' : 'n') + line);
+}
 function ctxRow(fi, c, lang) {
     return row('ctx', c.old_span?.start_line, c.new_span?.start_line, ' ', hl(fi, 'new', c.new_span?.start_line, c.content_new ?? c.content_old, lang), '', 'n' + c.new_span?.start_line);
 }
@@ -1430,7 +1451,9 @@ function renderSplitRows(fi, h) {
         i++;
     }
     // Collapse long context runs.
-    const keep = rows.map(r => r.t !== 'ctx');
+    const seen = c => !c || S.last.lines.has(c);
+    const quiet = r => S.sinceOn && r.t !== 'ctx' && seen(r.l) && seen(r.r);
+    const keep = rows.map(r => r.t !== 'ctx' && !quiet(r));
     const out = [];
     for (let k = 0; k < rows.length; k++) {
         const near = keep.slice(Math.max(0, k - 3), k + 4).some(Boolean);
@@ -1439,7 +1462,7 @@ function renderSplitRows(fi, h) {
     let html = '', hidden = [];
     const flush = () => {
         if (!hidden.length) return;
-        html += `<div class="expand" data-inline-expand>↕ ${hidden.length} unchanged line${pl(hidden.length)}</div><div class="hidden" data-inline-lines>${hidden.map(r => splitRow(fi, r, lang)).join('')}</div>`;
+        html += `<div class="expand" data-inline-expand>↕ ${hidden.length} ${hidden.some(quiet) ? 'reviewed or unchanged' : 'unchanged'} line${pl(hidden.length)}</div><div class="hidden" data-inline-lines>${hidden.map(r => splitRow(fi, r, lang)).join('')}</div>`;
         hidden = [];
     };
     out.forEach((r, k) => { if (r) { flush(); if (r.r?.kind === 'added') html += movedNote(fi, r.r.new_span?.start_line); html += splitRow(fi, r, lang); } else hidden.push(rows[k]); });
@@ -1462,11 +1485,11 @@ function splitRow(fi, r, lang) {
     return `<div class="row${noisy ? ' noise' : ''}" data-a="${anchor}"><span class="gl ${lc}">${L?.old_span?.start_line || ''}</span><span class="pf ${lc}">${L ? '−' : ''}</span><span class="cd ${lc}">${left}</span><span class="gl mid ${rc}">${R?.new_span?.start_line || ''}</span><span class="pf ${rc}">${R ? '+' : ''}</span><span class="cd ${rc}">${right}</span></div>`;
 }
 
-// Keep 3 lines of context around changes; longer runs become an inline expander.
-function collapseContext(changes) {
+/** Keep 3 lines around each change. Longer runs become an expander, and so do lines `quiet` says were reviewed before. */
+function collapseContext(changes, quiet = () => false) {
     const keep = new Uint8Array(changes.length);
     changes.forEach((c, i) => {
-        if (c.kind !== 'context') for (let j = Math.max(0, i - 3); j <= Math.min(changes.length - 1, i + 3); j++) keep[j] = 1;
+        if (c.kind !== 'context' && !quiet(c)) for (let j = Math.max(0, i - 3); j <= Math.min(changes.length - 1, i + 3); j++) keep[j] = 1;
     });
     const out = [];
     for (let i = 0; i < changes.length;) {
@@ -1517,7 +1540,7 @@ function navigable() {
     return order.filter(k => {
         const [fi, hi] = k.split(':').map(Number);
         const h = S.data.results[fi].hunks[hi];
-        return !(S.hideNoise && h.noise) && (!S.focus || S.focus.keys.has(sectionOf(k)));
+        return !(S.hideNoise && h.noise) && !(S.sinceOn && seenBefore(k)) && (!S.focus || S.focus.keys.has(sectionOf(k)));
     });
 }
 
@@ -1558,10 +1581,11 @@ function updateNavCounter() {
     const list = navigable();
     const hidden = (S.focus ? order.filter(k => S.focus.keys.has(sectionOf(k))).length : order.length) - list.length;
     const cur = list.indexOf(order[S.currentHunk]);
+    const folded = S.sinceOn ? 'earlier or mechanical' : 'mechanical';
     document.getElementById('nav-counter').textContent = list.length
         ? `${cur >= 0 ? `Change ${cur + 1} of ${list.length}` : `${list.length} change${pl(list.length)}`}`
-        : (hidden ? `${hidden} mechanical change${pl(hidden)} hidden` : 'No changes');
-    document.getElementById('nav-counter').title = hidden && list.length ? `${hidden} mechanical change${hidden === 1 ? ' is' : 's are'} folded (m shows them)` : '';
+        : (hidden ? `${hidden} ${folded} change${pl(hidden)} hidden` : 'No changes');
+    document.getElementById('nav-counter').title = hidden && list.length ? `${hidden} ${folded} change${hidden === 1 ? ' is' : 's are'} folded (${S.sinceOn ? 'Esc' : 'm'} shows them)` : '';
     const k = order[S.currentHunk];
     document.getElementById('nav-location').textContent = k ? S.data.files[+k.split(':')[0]].new_path : '';
     markCurrent();
@@ -1605,8 +1629,9 @@ function setFocus(keys, label) {
 }
 function clearFocus() {
     if (!S.focus) return;
+    if (S.focus.since) { showSince(false); return; }
     const k = order[S.currentHunk], key = k ? sectionOf(k) : [...S.focus.keys][0];
-    S.focus = null;
+    S.focus = sinceFocus();
     applyFocus();
     const section = document.getElementById('s-' + key);
     if (section) { renderAbove(section); section.scrollIntoView({ block: 'start' }); }
@@ -1614,16 +1639,102 @@ function clearFocus() {
 }
 function applyFocus() {
     document.body.classList.toggle('focused', !!S.focus);
+    document.body.classList.toggle('since', !!S.focus?.since);
     document.querySelectorAll('#diff-scroll > .section').forEach(s => s.classList.toggle('in-focus', !!S.focus?.keys.has(s.dataset.key)));
     document.getElementById('focus-bar').innerHTML = S.focus
-        ? `<span>Showing only <b>${esc(S.focus.label)}</b></span><button class="plain-btn" data-action="clear-focus" title="Show everything (Esc)">Show everything</button>` : '';
+        ? `<span>Showing only ${S.focus.since ? esc(S.focus.label) : `<b>${esc(S.focus.label)}</b>`}</span><button class="plain-btn" data-action="clear-focus" title="Show everything (Esc)">Show everything</button>`
+        : S.last ? `<span>${S.last.fresh} change${pl(S.last.fresh)} new since your last review, ${ago(S.last.at)}</span><button class="plain-btn" data-action="since">Show only what's new</button>` : '';
 }
 /** The section a change is shown in. */
 function sectionOf(k) { return grouped() ? 'g' + hunkGroup.get(k) : 'f' + k.split(':')[0]; }
 function sectionLabel(key) { return key[0] === 'g' ? groups[+key.slice(1)].label.replace(/`/g, '') : S.data.files[+key.slice(1)].new_path; }
 function focusOne(key) { setFocus([key], sectionLabel(key)); }
 /** Going to a section outside the focus moves the focus there. */
-function bringIntoFocus(section) { if (S.focus && !S.focus.keys.has(section.dataset.key)) focusOne(section.dataset.key); }
+function bringIntoFocus(section) {
+    if (!S.focus || S.focus.keys.has(section.dataset.key)) return;
+    if (!S.focus.since) { focusOne(section.dataset.key); return; }
+    S.sinceOn = false; S.focus = null;
+    applyFocus();
+}
+
+// --- Since your last review ---
+/** What's in front of the reviewer now, to tell later what's new. */
+function checkpoint() {
+    const lines = [...lineSigs().values()];
+    return { at: Math.floor(Date.now() / 1000), hunks: [...new Set(sigs.values())], lines: lines.length > 40000 ? [] : lines };
+}
+const lineText = c => c.content_new ?? c.content_old ?? '';
+/** Each changed line, by its text and the lines around it, so the same text somewhere else is another line. */
+function lineSigs() {
+    const out = new Map();
+    S.data.results.forEach((r, fi) => r.hunks.forEach(h => {
+        const full = h.changes.filter(c => lineText(c).trim());
+        const at = new Map(full.map((c, i) => [c, i]));
+        for (const c of h.changes) {
+            if (c.kind === 'context') continue;
+            const i = at.get(c), near = i === undefined ? [] : [full[i - 1], full[i + 1]].map(x => x ? x.kind[0] + lineText(x) : '');
+            out.set(c, hashText([S.data.files[fi].new_path, c.kind[0] + lineText(c), ...near].join('\n')));
+        }
+    }));
+    return out;
+}
+/** The changed lines that were there at the last review. When it isn't clear which ones were, they count as new. */
+function seenLines(saved, hunks) {
+    const count = list => list.reduce((m, x) => m.set(x, (m.get(x) || 0) + 1), new Map());
+    const now = lineSigs(), before = count(saved), after = count([...now.values()]), out = new Set();
+    S.data.results.forEach((r, fi) => r.hunks.forEach((h, hi) => {
+        const changed = h.changes.filter(c => now.has(c)), same = new Set(changed.filter(c => after.get(now.get(c)) <= (before.get(now.get(c)) || 0)));
+        // Something is different here, a deleted line for example. Show all of it when no line says what.
+        const clear = changed.some(c => lineText(c).trim() && !same.has(c));
+        if (clear || hunks.has(sigs.get(fi + ':' + hi))) same.forEach(c => out.add(c));
+    }));
+    return out;
+}
+
+/** Take up the last finished review, if this one has something it didn't. */
+function loadLast() {
+    const seen = S.progress.seen;
+    S.last = null;
+    if (!seen) return;
+    const hunks = new Set(seen.hunks), all = [...sigs.values()], fresh = all.filter(x => !hunks.has(x)).length;
+    // Nothing in common (a rewrite, say) is a new review.
+    if (fresh && fresh < all.length) S.last = { at: seen.at, hunks, lines: seenLines(seen.lines, hunks), fresh };
+}
+function seenBefore(k) { return !!S.last && S.last.hunks.has(sigs.get(k)); }
+
+function sinceFocus() {
+    if (!S.sinceOn) return null;
+    const keys = new Set([...sigs.keys()].filter(k => !seenBefore(k)).map(sectionOf));
+    return keys.size ? { keys, since: true, label: `what's new since your last review, ${ago(S.last.at)}` } : null;
+}
+function showSince(on) {
+    S.sinceOn = on;
+    S.focus = sinceFocus();
+    S.expandedNoise.clear();
+    S.currentHunk = -1;
+    renderOverview(); renderMain();
+    window.scrollTo({ top: 0 });
+}
+
+function finishReview() {
+    const { total, done } = progress(), left = total - done, what = progress().bySection ? 'section' : 'file';
+    const finish = () => {
+        for (const x of sigs.values()) S.progress.v[x] = 1;
+        S.data.files.forEach((_, i) => unitSigs('f', i).forEach(x => { S.progress.v[x] = 1; }));
+        groups.forEach((_, i) => unitSigs('g', i).forEach(x => { S.progress.v[x] = 1; }));
+        saveProgress();
+        foldSections();
+        renderHeader(); renderOverview(); renderSidebar(); renderMain();
+        window.scrollTo({ top: 0 });
+        toast('Review finished. Next time, only what\'s new is shown.', 'ok');
+    };
+    if (!left) { finish(); return; }
+    showDialog({
+        title: 'Finish this review?',
+        body: `<p>${left} ${what}${pl(left)} ${left === 1 ? 'isn\'t' : 'aren\'t'} marked as viewed. Finishing marks ${left === 1 ? 'it' : 'them'} too. When the change is updated, you'll see only what's new.</p>`,
+        actions: [{ label: 'Keep reviewing' }, { label: 'Finish review', primary: true, onClick: finish }],
+    });
+}
 
 /** Render the lazily rendered sections above `section`, so a scroll to it lands where it stays. */
 function renderAbove(section) {
@@ -1742,15 +1853,17 @@ function hashText(str) {
 
 function signChanges() {
     sigs = new Map();
-    const seen = new Map();
+    const same = new Map();
     S.data.results.forEach((r, fi) => r.hunks.forEach((h, hi) => {
-        const lines = h.changes.filter(c => c.kind === 'added' || c.kind === 'removed').map(c => c.kind[0] + (c.content_new ?? c.content_old ?? ''));
-        const base = hashText(S.data.files[fi].new_path + '\n' + lines.join('\n'));
-        // The same edit twice in a file is two changes.
-        const n = seen.get(base) || 0;
-        seen.set(base, n + 1);
-        sigs.set(fi + ':' + hi, n ? `${base}.${n}` : base);
+        // With two lines on each side, so the same edit somewhere else is another change.
+        const lines = h.changes.filter(c => c.kind !== 'context' || (c.content_new ?? c.content_old ?? '').trim());
+        const at = lines.flatMap((c, i) => c.kind === 'context' ? [] : [i]);
+        const near = lines.slice(Math.max(0, at[0] - 2), at[at.length - 1] + 3);
+        const sig = hashText(S.data.files[fi].new_path + '\n' + near.map(c => c.kind[0] + (c.content_new ?? c.content_old ?? '')).join('\n'));
+        same.set(sig, [...(same.get(sig) || []), fi + ':' + hi]);
     }));
+    // When some look just alike, another one makes them all new, since there's no telling which it is.
+    for (const [sig, keys] of same) keys.forEach((k, n) => sigs.set(k, keys.length > 1 ? `${sig}.${n + 1}of${keys.length}` : sig));
 }
 
 /** The signatures a file ('f') or section ('g') stands for. One without changes to show gets its own. */
@@ -1787,6 +1900,7 @@ function loadProgress() {
     signChanges();
     const saved = S.data.progress || store.get('progress:' + reviewKey(), null);
     S.progress = { v: {}, done: {}, checked: {}, ...saved };
+    loadLast();
     if (saved) return;
     // Marks from before 0.7, kept per file with the file list as the key.
     const old = sourceKey(), viewed = store.get('viewed:' + old, {}), checked = store.get('checked:' + old, {});
@@ -1800,6 +1914,8 @@ function saveProgress() {
     // Remember what's complete, to say when it has changed later.
     S.data.files.forEach((_, i) => { if (isViewed('f', i)) S.progress.done[unitKey('f', i)] = 1; });
     if (grouped()) groups.forEach((_, i) => { if (isViewed('g', i)) S.progress.done[unitKey('g', i)] = 1; });
+    // When everything is viewed the review is finished, and the next one starts from here.
+    if (sigs.size && [...sigs.values()].every(x => S.progress.v[x])) S.progress.seen = checkpoint();
     store.set('progress:' + reviewKey(), S.progress);
     if (S.static) return;
     // The server keeps it too, since browser storage is separate for each port.
@@ -2053,9 +2169,9 @@ async function runAnalysis({ model, depth, full }) {
         S.data.llm_model = result.model;
         S.data.llm_saved_at = null;
         S.mode = 'intent'; store.set('mode', 'intent'); store.set('lastGrouped', 'intent');
-        S.focus = null;
         derive();
         foldSections();
+        S.focus = sinceFocus();
         renderHeader(); renderOverview(); renderSidebar(); renderMain();
         toast(`Grouped by intent with ${modelLabel(result.model)} in ${result.seconds}s${depth === 'thorough' ? ` (${result.tool_calls_made} lookups)` : ''}.`, 'ok');
     } catch (e) {
@@ -2918,12 +3034,12 @@ function setMode(mode) {
     if (mode === 'flow' && !hasFlow()) { toast('No call flow in this diff.'); return; }
     const prev = S.mode;
     S.mode = mode;
-    S.focus = null;
     if ((mode === 'flow') !== (prev === 'flow')) buildGroups();
     if (mode === 'intent' && !groups.length) { S.mode = prev; buildGroups(); toast('Nothing to group.'); return; }
     store.set('mode', mode);
     if (mode !== 'files') store.set('lastGrouped', mode);
     foldSections();
+    S.focus = sinceFocus();
     renderSidebar();
     S.currentHunk = -1;
     renderHeader(); renderOverview(); renderMain();
@@ -3024,6 +3140,8 @@ function setupListeners() {
             else if (act === 'toggle-check') { S.checkOpen = !S.checkOpen; renderOverview(); }
             else if (act === 'copy-prompt') showPrompt();
             else if (act === 'clear-focus') clearFocus();
+            else if (act === 'since') showSince(true);
+            else if (act === 'finish-review') finishReview();
             else if (act === 'toggle-asked') { S.askedOpen = !S.askedOpen; renderOverview(); }
             else if (act === 'tab-changes') { S.tab = 'changes'; renderSidebar(); if (isMobile()) document.body.classList.add('sidebar-open'); }
             else if (act === 'learn-start') startLearn();
