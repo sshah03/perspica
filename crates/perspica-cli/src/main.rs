@@ -108,7 +108,7 @@ struct Cli {
     #[arg(short, long)]
     deep: bool,
 
-    /// LLM API key (better: set it in the environment, see the README)
+    /// LLM API key (better: set it in the environment, see docs/llm.md)
     #[arg(long)]
     api_key: Option<String>,
 

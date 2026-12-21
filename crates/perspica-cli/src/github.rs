@@ -2001,8 +2001,8 @@ mod tests {
         assert!(a.contains("github.event.action == 'created' && github.event.comment.user.type != 'Bot'"), "edits and the bot's own replies get no 👀");
         assert!(a.contains("PERSPICA_REQUIRE_AUTHOR_QUIZ: ${{ inputs.require-author-quiz }}"));
         assert!(!a.contains("ref: ${{ github.event.pull_request.head"), "never checks out the PR's code as the workspace");
-        // So does the workflow the README tells people to copy.
-        let readme = include_str!("../../../README.md");
-        assert!(readme.contains(&format!("uses: sshah03/perspica@v{v}")), "the README's workflow names this release");
+        // So do the workflows in the docs that people can copy.
+        let docs = include_str!("../../../docs/github.md");
+        assert_eq!(docs.matches(&format!("uses: sshah03/perspica@v{v}")).count(), 2, "the workflows in docs/github.md name this release");
     }
 }
