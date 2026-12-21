@@ -50,6 +50,7 @@ function scrollBehavior() { return instantScroll || document.visibilityState ===
 let entryHunks = new Map();   // entry id → [{fi, hi}]
 let testIds = new Set();      // entry ids that are changes to test code
 let fileByPath = new Map();   // path → fi
+let moves = [];               // code that moved, with where from and to (see indexMoves)
 let groups = [];              // review groups for "By intent" / "Reading order"
 let hunkGroup = new Map();    // "fi:hi" → group index
 let order = [];               // display order of hunk keys (for j/k)
@@ -209,6 +210,7 @@ function derive() {
         for (const x of m.formatting_only) base('formatting', x.id, x.description, x.location);
     });
     const cf = d.cross_file || {};
+    indexMoves();
     for (const x of cf.moves || []) {
         const t = at(x.to_location);
         let text = `${x.name}: ${shortPath(x.from_file)} → ${shortPath(x.to_file)}`;
@@ -968,7 +970,7 @@ function renderMain(keepScroll) {
     sectionObserver = new IntersectionObserver((entries) => {
         for (const en of entries) if (en.isIntersecting) renderSectionBody(en.target.closest('.section'));
     }, { rootMargin: '1500px 0px' });
-    hunkObserver = new IntersectionObserver(onHunkVisible, { rootMargin: `-${88}px 0px -60% 0px` });
+    hunkObserver = new IntersectionObserver(onHunkVisible, { rootMargin: '-130px 0px -60% 0px' });
     const pending = [...container.querySelectorAll('.section-body[data-pending]')];
     pending.forEach(b => sectionObserver.observe(b));
     // Render the first sections now and the rest progressively in the background,
@@ -1232,17 +1234,103 @@ function renderHunk(fi, hi, withFile) {
     return `<div class="hunk${h.noise ? ' is-noise' : ''}" id="h-${fi}-${hi}" data-hunk="${key}">${head}${body}</div>`;
 }
 
+// --- Moved code ---
+function indexMoves() {
+    const d = S.data;
+    const all = [
+        ...(d.cross_file?.moves || []).map(m => ({ name: m.renamed_to || m.name, was: m.renamed_to ? m.name : '', from: fileByPath.get(m.from_file), to: fileByPath.get(m.to_file), a: m.from_location, b: m.to_location })),
+        ...d.results.flatMap((r, fi) => r.manifest.moved_code.map(m => ({ name: m.name, was: '', from: fi, to: fi, a: m.from_location, b: m.to_location }))),
+    ].filter(m => m.from !== undefined && m.to !== undefined && m.a.line_start && m.b.line_start);
+    // When a whole class moved, its methods don't need their own note.
+    const inside = (x, y) => x !== y && x.from === y.from && x.to === y.to && x.a.line_start >= y.a.line_start && x.a.line_end <= y.a.line_end
+        && x.b.line_start >= y.b.line_start && x.b.line_end <= y.b.line_end && (x.b.line_end - x.b.line_start < y.b.line_end - y.b.line_start);
+    moves = all.filter(m => !all.some(o => inside(m, o)));
+    for (const m of moves) {
+        const was = splitLines(d.files[m.from].old_source).slice(m.a.line_start - 1, m.a.line_end), now = splitLines(d.files[m.to].new_source).slice(m.b.line_start - 1, m.b.line_end);
+        m.rows = compareLines(was, now);
+        // A blank line more or less isn't an edit.
+        m.edits = m.rows ? m.rows.filter(r => r.kind !== 'context' && (r.kind === 'added' ? now[r.j] : was[r.i]).trim()).length : 0;
+        // Its first added line in the diff, where the note about it goes.
+        m.at = d.results[m.to].hunks.flatMap(h => h.changes).find(c => c.kind === 'added' && c.new_span?.start_line >= m.b.line_start && c.new_span.start_line <= m.b.line_end)?.new_span.start_line;
+    }
+}
+
+/** What changed between two pieces of code, indentation aside. Null when they're too long to compare. */
+function compareLines(a, b) {
+    const n = a.length, m = b.length;
+    if (n * m > 4e6) return null;
+    const A = a.map(l => l.trim()), B = b.map(l => l.trim());
+    const w = m + 1, len = new Uint16Array((n + 1) * w);
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
+        len[i * w + j] = A[i] === B[j] ? len[(i + 1) * w + j + 1] + 1 : Math.max(len[(i + 1) * w + j], len[i * w + j + 1]);
+    const out = [];
+    let i = 0, j = 0;
+    while (i < n || j < m) {
+        if (i < n && j < m && A[i] === B[j]) { out.push({ kind: 'context', i, j }); i++; j++; }
+        else if (i < n && (j >= m || len[(i + 1) * w + j] >= len[i * w + j + 1])) out.push({ kind: 'removed', i: i++ });
+        else out.push({ kind: 'added', j: j++ });
+    }
+    return out;
+}
+
+/** The note above code that moved here with edits. */
+function movedNote(fi, line) {
+    return moves.map((m, i) => {
+        if (m.to !== fi || m.at !== line || !(m.edits || m.was || !m.rows)) return '';
+        const from = `${m.from === m.to ? 'line ' : esc(shortPath(S.data.files[m.from].old_path)) + ':'}${m.a.line_start}`;
+        return `<div class="moved-note"><span class="k-moved">⇄</span><span class="txt"><b>${esc(m.name)}</b> moved from ${from}${m.was ? `, was <b>${esc(m.was)}</b>` : ''}${m.rows ? `, ${m.edits ? `${m.edits} line${pl(m.edits)} edited` : 'otherwise unchanged'}` : ''}</span>
+            ${m.rows && m.edits ? `<button class="link-btn" data-compare="${i}" aria-expanded="false">Compare</button>` : ''}</div>`;
+    }).join('');
+}
+
+/** Open the comparison under its note. In unified view it replaces the rows it covers. */
+function toggleCompare(btn) {
+    const m = moves[+btn.dataset.compare], note = btn.closest('.moved-note'), open = btn.getAttribute('aria-expanded') !== 'true';
+    btn.setAttribute('aria-expanded', String(open));
+    btn.textContent = open ? 'Show as added' : 'Compare';
+    if (open) note.insertAdjacentHTML('afterend', `<div class="moved-compare">${compareRows(m)}</div>`);
+    else note.nextElementSibling.remove();
+    if (viewMode() === 'split') { if (!open) return; btn.textContent = 'Close'; return; }
+    note.closest('.hunk').querySelectorAll(':scope > .row.add, :scope > .moved-note').forEach(r => {
+        const line = +(r.dataset.a || '').slice(1);
+        if (line >= m.b.line_start && line <= m.b.line_end) r.classList.toggle('hidden', open);
+    });
+}
+
+function compareRows(m) {
+    const lang = fileLang(m.to);
+    const changes = m.rows.map(r => ({
+        kind: r.kind,
+        content_old: r.i === undefined ? undefined : splitLines(S.data.files[m.from].old_source)[m.a.line_start - 1 + r.i],
+        content_new: r.j === undefined ? undefined : splitLines(S.data.files[m.to].new_source)[m.b.line_start - 1 + r.j],
+        old_span: r.i === undefined ? null : { start_line: m.a.line_start + r.i }, new_span: r.j === undefined ? null : { start_line: m.b.line_start + r.j },
+    }));
+    return renderUnifiedRows(m.to, { changes, compare: true }, m.from);
+}
+
+/** "moved, unchanged", with where to or from. */
+function movedTag(c, fi) {
+    const old = c.kind === 'removed', line = (old ? c.old_span : c.new_span)?.start_line;
+    const m = moves.find(m => (old ? m.from : m.to) === fi && line >= (old ? m.a : m.b).line_start && line <= (old ? m.a : m.b).line_end);
+    if (!m) return null;
+    const other = old ? m.to : m.from, at = (old ? m.b : m.a).line_start;
+    const path = old ? S.data.files[other].new_path : S.data.files[other].old_path;
+    return { m, html: `moved ${old ? 'to' : 'from'} ${other === fi ? `line ${at}` : `${esc(baseName(path))}:${at}`}, unchanged`, title: `${path}:${at}` };
+}
+
 /** The class and label for a quiet line. `run` carries the last label, so a run of lines is labeled once. */
-function rowNoise(c, run) {
+function rowNoise(c, run, fi) {
     if (!c.noise || !S.hideNoise) { run.at = ''; return ['', '']; }
     const blank = !(c.content_new ?? c.content_old ?? '').trim();
-    const at = c.kind + c.noise;
+    const moved = c.noise === 'moved' ? movedTag(c, fi) : null;
+    const at = c.kind + c.noise + (moved ? moves.indexOf(moved.m) : '');
     if (blank || run.at === at) return [' noise', ''];
     run.at = at;
+    if (moved) return [' noise', `<span class="ntag" title="${esc(moved.title)}">${moved.html}</span>`];
     return [' noise', `<span class="ntag">${NOISE_LABEL[c.noise] || ''}</span>`];
 }
 
-function renderUnifiedRows(fi, h) {
+function renderUnifiedRows(fi, h, oldFi = fi) {
     const lang = fileLang(fi);
     const items = collapseContext(h.changes);
     const run = { at: '' };
@@ -1255,18 +1343,22 @@ function renderUnifiedRows(fi, h) {
         if (c.kind === 'removed') {
             const next = items[i + 1]?.change;
             const pairable = next && next.kind === 'added' && isSinglePair(items, i);
-            const [ncls, ntag] = rowNoise(c, run);
+            const [ncls, ntag] = rowNoise(c, run, fi);
+            // Inside a comparison there's nothing more to say about the move.
+            const note = !h.compare && pairable ? movedNote(fi, next.new_span?.start_line) : '';
             if (pairable) {
+                html += note;
                 const wd = wordDiff(c.content_old || '', next.content_new || '');
-                const [ncls2, ntag2] = rowNoise(next, run);
-                html += row('del' + ncls, c.old_span?.start_line, '', '−', wordHtml(fi, 'old', c.old_span?.start_line, c.content_old, wd, 'del', lang), ntag, 'o' + c.old_span?.start_line);
+                const [ncls2, ntag2] = rowNoise(next, run, fi);
+                html += row('del' + ncls, c.old_span?.start_line, '', '−', wordHtml(oldFi, 'old', c.old_span?.start_line, c.content_old, wd, 'del', lang), ntag, 'o' + c.old_span?.start_line);
                 html += row('add' + ncls2, '', next.new_span?.start_line, '+', wordHtml(fi, 'new', next.new_span?.start_line, next.content_new, wd, 'add', lang), ntag2, 'n' + next.new_span?.start_line);
                 i++;
             } else {
-                html += row('del' + ncls, c.old_span?.start_line, '', '−', hl(fi, 'old', c.old_span?.start_line, c.content_old, lang), ntag, 'o' + c.old_span?.start_line);
+                html += row('del' + ncls, c.old_span?.start_line, '', '−', hl(oldFi, 'old', c.old_span?.start_line, c.content_old, lang), ntag, 'o' + c.old_span?.start_line);
             }
         } else if (c.kind === 'added') {
-            const [ncls, ntag] = rowNoise(c, run);
+            const [ncls, ntag] = rowNoise(c, run, fi);
+            if (!h.compare) html += movedNote(fi, c.new_span?.start_line);
             html += row('add' + ncls, '', c.new_span?.start_line, '+', hl(fi, 'new', c.new_span?.start_line, c.content_new, lang), ntag, 'n' + c.new_span?.start_line);
         }
     }
@@ -1318,7 +1410,7 @@ function renderSplitRows(fi, h) {
         html += `<div class="expand" data-inline-expand>↕ ${hidden.length} unchanged line${pl(hidden.length)}</div><div class="hidden" data-inline-lines>${hidden.map(r => splitRow(fi, r, lang)).join('')}</div>`;
         hidden = [];
     };
-    out.forEach((r, k) => { if (r) { flush(); html += splitRow(fi, r, lang); } else hidden.push(rows[k]); });
+    out.forEach((r, k) => { if (r) { flush(); if (r.r?.kind === 'added') html += movedNote(fi, r.r.new_span?.start_line); html += splitRow(fi, r, lang); } else hidden.push(rows[k]); });
     flush();
     return html;
 }
@@ -2911,6 +3003,8 @@ function setupListeners() {
             else if (act === 'topic-next') stepTopic(1);
             return;
         }
+        const cm = t.closest('[data-compare]');
+        if (cm) { toggleCompare(cm); return; }
         const fo = t.closest('[data-focus]');
         if (fo) { focusOne(fo.dataset.focus); return; }
         const fd = t.closest('[data-finding]');

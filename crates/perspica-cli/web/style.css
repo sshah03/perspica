@@ -577,6 +577,11 @@ body.focused .focus-btn { display: none; }
 .row.noise:hover { opacity: 1; }
 /* Pinned to the edge you can see, over the code when the line is longer than the page. */
 .row .ntag { position: sticky; right: 0; font-family: var(--font-sans); font-size: var(--font-size-xs); color: var(--text-1); padding: 0 14px 0 10px; flex-shrink: 0; background: inherit; }
+.moved-note { position: sticky; left: 0; width: 100cqw; display: flex; align-items: baseline; gap: 8px; padding: 5px 14px; font-size: var(--font-size-sm); color: var(--text-2); background: var(--bg-1); border-block: 1px solid var(--border-subtle); }
+.moved-note .txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.moved-note b { color: var(--text-0); font-weight: 500; }
+.moved-note .link-btn { flex-shrink: 0; }
+.moved-compare { border-bottom: 1px solid var(--border-subtle); }
 .row.target { box-shadow: inset 3px 0 0 var(--accent); }
 
 .expand { display: flex; align-items: center; gap: 4px; padding: 1px 10px; min-height: 22px; font-size: var(--font-size-xs); color: var(--text-3); background: var(--bg-1); border-block: 1px solid var(--border-subtle); cursor: pointer; user-select: none; font-family: var(--font-mono); position: sticky; left: 0; width: 100cqw; }
@@ -595,6 +600,8 @@ body.focused .focus-btn { display: none; }
 .split .row .empty { background: var(--bg-1); }
 .split .row .mid { border-left: 1px solid var(--border-subtle); }
 .split .row.noise > * { opacity: .55; }
+/* A comparison is always unified, in split view too. */
+.split .moved-compare .row { display: flex; }
 
 /* Break at spaces and punctuation first; mid-word only for very long tokens. */
 body.wrap .row .cd { white-space: pre-wrap; overflow-wrap: anywhere; }
