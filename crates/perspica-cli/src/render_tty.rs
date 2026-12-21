@@ -231,7 +231,10 @@ fn render_reading_order(multi: &MultiFileResult) {
             Some(_) => format!("  {}", "no path from changed tests".dimmed()),
             None => String::new(),
         };
-        println!("    {indent}{marker} {name}  {}{tested}", short_path(&s.file).dimmed());
+        // How much an entry point leads to, before you go down it.
+        let under = if s.depth == 0 { flow[shown + 1..].iter().take_while(|x| x.depth > 0).filter(|x| !x.repeat).count() } else { 0 };
+        let size = if under > 0 { format!("  {} functions", under + 1) } else { String::new() };
+        println!("    {indent}{marker} {name}  {}{}{tested}", short_path(&s.file).dimmed(), size.dimmed());
     }
     if !any_tests {
         println!("    {}", "no tests changed in this diff".dimmed());

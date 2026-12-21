@@ -352,6 +352,8 @@ body.sidebar-collapsed #sidebar { display: none; }
 .code-link:focus-visible { outline: 2px solid var(--accent); border-radius: var(--radius-sm); }
 .ov-label { font-size: var(--font-size-h); font-weight: 500; color: var(--text-0); margin-bottom: 8px; }
 .ov-label .muted { font-size: var(--font-size-sm); font-weight: 400; margin-left: 2px; }
+.flow-n { flex-shrink: 0; margin-top: 1px; padding: 0 6px; border: none; border-radius: var(--radius-sm); background: none; color: var(--text-3); font: inherit; font-size: var(--font-size-xs); cursor: pointer; }
+.flow-n:hover { background: var(--bg-3); color: var(--text-0); }
 .check-card .as-prompt { margin-top: 12px; }
 .prompt-items { display: grid; gap: 6px; max-height: 180px; overflow-y: auto; margin: 10px 0; }
 .prompt-items .check { display: flex; align-items: flex-start; gap: 8px; font-size: var(--font-size-sm); }

@@ -547,6 +547,35 @@ function showFinding(id) {
     });
 }
 
+// --- Flows ---
+/** Each entry point with the changed functions it leads to. */
+function flows() {
+    const reach = new Map((S.data.cross_file?.test_reach || []).map(t => [t.file + '\0' + t.name, t.via.length > 0]));
+    const out = [];
+    for (const s of S.data.cross_file?.reading_order || []) {
+        if (s.kind !== 'function') continue;
+        if (s.depth === 0) out.push({ entry: s, steps: [], reached: 0 });
+        const f = out[out.length - 1];
+        // One listed under an earlier entry point counts there.
+        if (!f || s.repeat) continue;
+        f.steps.push(s);
+        if (reach.get(s.file + '\0' + s.name)) f.reached++;
+    }
+    return out.filter(f => f.steps.length);
+}
+const testsChanged = () => S.data.results.some(r => r.review.test_lines > 0);
+function flowFacts(f) {
+    const n = f.steps.length;
+    return `${n} function${pl(n)}${testsChanged() ? `, tests reach ${f.reached === n ? (n === 1 ? 'it' : 'all') : f.reached || 'none'}` : ''}`;
+}
+
+function focusFlow(i) {
+    const f = flows()[i];
+    if (S.mode !== 'flow') setMode('flow');
+    const keys = groups.flatMap((g, gi) => g.flow && f.steps.includes(g.flow) ? ['g' + gi] : []);
+    if (keys.length) setFocus(keys, `${f.entry.name} and what it calls`);
+}
+
 // --- Findings as a prompt ---
 /** One finding, with every place it's at, for the agent that will look into it. */
 function promptItem(x) {
@@ -839,6 +868,8 @@ function markHtml(kind, i) {
 
 function renderGroupList() {
     let html = '';
+    const allFlows = S.mode === 'flow' ? flows() : [];
+    const heads = new Map(allFlows.filter(f => f.steps.length > 1).map(f => [f.entry, f]));
     groups.forEach((g, gi) => {
         const reviewed = isViewed('g', gi);
         const hunks = groupHunks(gi);
@@ -850,6 +881,7 @@ function renderGroupList() {
             <div class="toc-head" data-jump-group="${gi}" title="Go to this group">
                 ${markHtml('g', gi)}
                 <span class="title${g.flow ? ' flow-title' : ''}"${g.flow ? ` style="padding-left:${Math.min(g.flow.depth, 6) * 10}px" title="${esc(g.label)} · ${esc(g.flow.file)}"` : ''}>${g.flow ? `<span class="flow-name">${g.flow.depth ? '<span class="flow-depth">└ </span>' : ''}${flowLabel(g.label)}</span><span class="flow-file">${esc(baseName(g.flow.file))}</span>` : `<span class="t">${richText(g.label, false)}</span>`}${g.note && !g.flow ? `<span class="note" title="${esc(g.note)}">${richText(g.note, false)}</span>` : ''}</span>
+                ${heads.has(g.flow) ? `<button class="flow-n" data-flow="${allFlows.findIndex(f => f.entry === g.flow)}" title="Show only this flow: ${flowFacts(heads.get(g.flow))}">${heads.get(g.flow).steps.length} fns</button>` : ''}
                 ${riskHtml(g.risk)}${g.origin === 'autonomous' ? originChip(g) : ''}
                 ${(g.ids.length || hunks.length) > 1 ? `<span class="n" title="+${st.add} −${st.del} lines">${g.ids.length || hunks.length}</span>` : ''}
                 <span class="chev${entries ? '' : ' none'}" data-group-toggle title="Show entries">▼</span>
@@ -3007,6 +3039,8 @@ function setupListeners() {
         if (cm) { toggleCompare(cm); return; }
         const fo = t.closest('[data-focus]');
         if (fo) { focusOne(fo.dataset.focus); return; }
+        const fw = t.closest('[data-flow]');
+        if (fw) { focusFlow(+fw.dataset.flow); return; }
         const fd = t.closest('[data-finding]');
         if (fd) { showFinding(+fd.dataset.finding); return; }
         const tp = t.closest('[data-topic]');
