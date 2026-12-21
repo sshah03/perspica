@@ -333,43 +333,41 @@ fn extract_typedef(node: &tree_sitter::Node, source: &str) -> Option<SemanticIte
                     });
                 }
             }
-            "enum_specifier" => {
-                if child.child_by_field_name("body").is_some() {
-                    let typedef_name = node
-                        .child_by_field_name("declarator")
-                        .map(|n| node_text(&n, source));
+            "enum_specifier" if child.child_by_field_name("body").is_some() => {
+                let typedef_name = node
+                    .child_by_field_name("declarator")
+                    .map(|n| node_text(&n, source));
 
-                    let name = typedef_name
-                        .or_else(|| {
-                            child
+                let name = typedef_name
+                    .or_else(|| {
+                        child
+                            .child_by_field_name("name")
+                            .map(|n| node_text(&n, source))
+                    })?;
+
+                let mut fields = Vec::new();
+                if let Some(body) = child.child_by_field_name("body") {
+                    let mut body_cursor = body.walk();
+                    for fc in body.children(&mut body_cursor) {
+                        if fc.kind() == "enumerator" {
+                            let fname = fc
                                 .child_by_field_name("name")
                                 .map(|n| node_text(&n, source))
-                        })?;
-
-                    let mut fields = Vec::new();
-                    if let Some(body) = child.child_by_field_name("body") {
-                        let mut body_cursor = body.walk();
-                        for fc in body.children(&mut body_cursor) {
-                            if fc.kind() == "enumerator" {
-                                let fname = fc
-                                    .child_by_field_name("name")
-                                    .map(|n| node_text(&n, source))
-                                    .unwrap_or_default();
-                                fields.push(Field {
-                                    name: fname,
-                                    type_annotation: None,
-                                });
-                            }
+                                .unwrap_or_default();
+                            fields.push(Field {
+                                name: fname,
+                                type_annotation: None,
+                            });
                         }
                     }
-
-                    return Some(SemanticItem::Class {
-                        name,
-                        span: node_span(node),
-                        methods: vec![],
-                        fields,
-                    });
                 }
+
+                return Some(SemanticItem::Class {
+                    name,
+                    span: node_span(node),
+                    methods: vec![],
+                    fields,
+                });
             }
             _ => {}
         }
