@@ -133,10 +133,10 @@ async function init() {
     setupListeners();
     setupSidebarResize();
     restoreFromUrl(hash.get('at'));
-    if (typeof setupPreview === 'function') setupPreview(); else document.querySelectorAll('#app-mode, #preview-tabs').forEach(el => el.remove());
+    if (hasPreview()) setupPreview(); else document.querySelectorAll('#app-mode, #preview-tabs').forEach(el => el.remove());
     if (!S.static) loadPr();
     watchForChanges();
-    if (!S.static && hash.get('area') === 'preview') { B.view = hash.get('view') || 'checks'; setArea('preview'); }
+    if (hasPreview() && hash.get('area') === 'preview') { B.view = hash.get('view') || 'checks'; setArea('preview'); }
     if (hash.get('area') === 'learn') { S.concept = hash.get('concept'); setArea('learn'); }
     if (hash.get('area') === 'decisions') { S.topic = hash.get('topic'); setArea('decisions'); }
 }
@@ -698,6 +698,8 @@ function checkCount() {
     return [...facts, ...notes].filter(x => !S.progress.checked[x.key]).length + previewOpenItems().length;
 }
 
+/** A saved page only has Preview when the results of its checks were saved with it. */
+const hasPreview = () => typeof setupPreview === 'function';
 const previewOpenItems = () => S.static || typeof previewBad !== 'function' ? [] : previewBad();
 function renderCheck() {
     const { facts, notes } = checkItems();
@@ -1135,7 +1137,7 @@ function groupIntroHtml(g) {
         if (g.flow.called_by.length) bits.push(`Called by ${g.flow.called_by.map(link).join(', ')}`);
         if (g.flow.calls.length) bits.push(`Calls ${g.flow.calls.map(link).join(', ')}`);
         if (g.reach?.via.length > 2) bits.push(`Changed tests reach it via ${esc(g.reach.via.join(' → '))}`);
-        const seen = S.static || typeof previewSeen !== 'function' ? '' : previewSeen(namesIn(g));
+        const seen = !hasPreview() ? '' : previewSeen(namesIn(g));
         if (seen) bits.push(seen);
         if (bits.length) parts.push(`<div class="flow-links">${bits.join(' · ')}</div>`);
     }
@@ -2243,7 +2245,7 @@ function learnProgress() {
 }
 
 /** Between reading the change and using it. */
-function switchApp() { if (!S.static) setArea(S.area === 'preview' ? S.reviewArea || 'review' : 'preview'); }
+function switchApp() { if (hasPreview()) setArea(S.area === 'preview' ? S.reviewArea || 'review' : 'preview'); }
 
 function setArea(area) {
     if (area === S.area) return;

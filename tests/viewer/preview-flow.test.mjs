@@ -1,10 +1,13 @@
 // How the checks and using both versions by hand go together.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { openShop, plan } from './shop.mjs';
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { openBrowser } from './browser.mjs';
+import { openShop, plan, PERSPICA } from './shop.mjs';
 
-let page, write, behavior, pids, text, press, close, started;
-before(async () => { ({ page, write, behavior, pids, text, press, close } = await openShop(7976)); });
+let page, repo, write, behavior, pids, text, press, close, started;
+before(async () => { ({ page, repo, write, behavior, pids, text, press, close } = await openShop(7976)); });
 after(() => close?.());
 
 const checks = [
@@ -262,6 +265,24 @@ test('groups fold in the list and on the page, and stay that way', async () => {
     // Going to a check opens the group it's in.
     await page.run('goToCheck(ordered()[0].i, true)');
     assert.deepEqual((await shown()).map(g => g[0]), [false, true]);
+});
+
+test('a saved page can have what the checks showed, for reading only', async () => {
+    const out = join(repo, '../page.html'), save = (...more) => execFileSync(PERSPICA, ['--branch', 'main', '--no-sessions', '--format', 'html', '--out', out, ...more], { cwd: repo, stdio: 'pipe' });
+    const saved = await openBrowser();
+    try {
+        save();
+        await saved.goto(`file://${out}`);
+        assert.equal(await saved.run(`!!document.getElementById('app-mode')`), false);
+        save('--with-checks');
+        await saved.goto(`file://${out}`);
+        await saved.run(`document.querySelector('[data-app="preview"]').click()`);
+        await saved.until(`document.querySelectorAll('.b-card').length >= 7`);
+        assert.match(await saved.run(`document.getElementById('b-top').innerText`), /with the one after it/);
+        const buttons = await saved.run(`[...document.querySelectorAll('#preview-tabs button, #preview-state button, .b-page [data-b]')].filter(b => b.checkVisibility()).map(b => b.dataset.viewTab || b.dataset.b)`);
+        assert.deepEqual([...new Set(buttons)].filter(b => !['fold', 'fold-group', 'zoom', 'look'].includes(b)), ['checks']);
+        assert.deepEqual(saved.errors, []);
+    } finally { await saved.close(); }
 });
 
 test('results stay after the code changes, and only the new version is built again', async () => {

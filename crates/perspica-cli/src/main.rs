@@ -52,6 +52,10 @@ struct Cli {
     #[arg(long, default_value = "perspica-review.html")]
     out: PathBuf,
 
+    /// With --format html, include what Preview's checks showed: their pictures, output and commands
+    #[arg(long)]
+    with_checks: bool,
+
     /// Shorthand for --format json
     #[arg(long)]
     json: bool,
@@ -268,6 +272,21 @@ fn for_sharing(multi: &mut MultiFileResult) -> usize {
     private.dropped()
 }
 
+/// The results of the checks for this exact code, for a page that's going to be shared.
+fn saved_checks(multi: &MultiFileResult, key: &str) -> Result<serde_json::Value, String> {
+    let none = "There are no results of checks to include. Open the viewer with --web and run them under Preview first.";
+    let (mut results, earlier) = saved::load_preview(key, &saved::review_key(multi)).ok_or(none)?;
+    if earlier { return Err("The results of the checks are from before your latest changes. Run them again under Preview first.".into()); }
+    private::Private::of(multi).checks(&mut results);
+    let root = git::repo_root().ok_or("The checks need a Git repository.")?;
+    // The scripts may have changed since, and then they aren't what ran.
+    let scripts = match preview::plan(&root) {
+        Ok(Some((plan, id))) if id == results.plan => preview::scripts(&root, &plan),
+        _ => vec![],
+    };
+    Ok(serde_json::json!({ "plan_id": &results.plan, "results": results, "scripts": scripts }))
+}
+
 fn parse_language(lang_str: &str) -> Language {
     match lang_str.to_lowercase().as_str() {
         "typescript" | "ts" | "javascript" | "js" => Language::TypeScript,
@@ -395,11 +414,12 @@ fn main() {
     match format.as_str() {
         "json" => render_json::render_multi(&multi),
         "html" => {
+            let checks = cli.with_checks.then(|| saved_checks(&multi, &key).unwrap_or_else(|e| fail(e)));
             let left_out = for_sharing(&mut multi);
             if left_out > 0 {
                 eprintln!("Left out {left_out} {} that quoted or mentioned your agent sessions.", if left_out == 1 { "sentence" } else { "sentences" });
             }
-            if let Err(e) = std::fs::write(&cli.out, web::export_html(&multi)) {
+            if let Err(e) = std::fs::write(&cli.out, web::export_html(&multi, checks.as_ref())) {
                 fail(format!("could not write {}: {e}", cli.out.display()));
             }
             eprintln!("Wrote {}", cli.out.display());
@@ -682,7 +702,7 @@ mod tests {
         };
         assert_eq!(for_sharing(&mut multi), 1, "the sentence quoting the prompt");
         assert_eq!(multi.summary.as_deref(), Some("Adds tabs."));
-        let page = web::export_html(&multi);
+        let page = web::export_html(&multi, None);
         assert!(!page.contains("clicked showing"), "no prompt text anywhere on the page");
         let tag = r#"<script id="perspica-data" type="application/json">"#;
         let start = page.find(tag).unwrap() + tag.len();

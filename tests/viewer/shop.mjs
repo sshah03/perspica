@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { openBrowser } from './browser.mjs';
 
-const PERSPICA = resolve(process.env.PERSPICA || 'target/debug/perspica');
+export const PERSPICA = resolve(process.env.PERSPICA || 'target/debug/perspica');
 const app = (total, title) => `import { createServer } from 'node:http';
 import { appendFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';

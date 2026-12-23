@@ -199,6 +199,15 @@ impl Private {
     }
 
     /// A question goes whole when its question or a choice is private. Its explanation is cleaned after.
+    /// What was asked for goes, since it's often in the user's own words.
+    pub fn checks(&self, results: &mut crate::preview::Results) {
+        for (i, c) in results.checks.iter_mut().enumerate() {
+            c.check.asked = None;
+            c.check.about = c.check.about.take().map(|a| self.text(&a)).filter(|a| !a.is_empty());
+            if !self.keep(&c.check.title) { c.check.title = format!("Check {}", i + 1); }
+        }
+    }
+
     fn question(&self, q: &crate::learn::Question) -> bool {
         self.keep(&q.question) && q.choices.iter().all(|c| self.keep(c))
     }
@@ -286,6 +295,19 @@ mod tests {
         let p = private(&["rename total to subtotal in the report module"], "# rename total to subtotal in the report module");
         let t = "This change does rename total to subtotal in the report module.";
         assert_eq!(p.text(t), t);
+    }
+
+    #[test]
+    fn checks_say_nothing_you_asked_for() {
+        let p = private(&["please make the upload retry three times for our Acme client"], "fn retry() {}");
+        let check = |title: &str| serde_json::json!({ "check": { "title": title, "about": "A file is sent. It has to retry three times for our Acme client.", "asked": "retry three times", "command": "true" },
+            "before": crate::preview::Output::default(), "again": crate::preview::Output::default(), "after": crate::preview::Output::default() });
+        let mut r: crate::preview::Results = serde_json::from_value(serde_json::json!({ "plan": "a", "saved_at": 1, "seconds": 1, "base": "b",
+            "checks": [check("Send a file"), check("Make the upload retry three times")] })).unwrap();
+        p.checks(&mut r);
+        let c = |i: usize| &r.checks[i].check;
+        assert_eq!((c(0).title.as_str(), c(0).about.as_deref(), c(1).title.as_str()), ("Send a file", Some("A file is sent."), "Check 2"));
+        assert!(!serde_json::to_string(&r).unwrap().to_lowercase().contains("three times"));
     }
 
     #[test]
