@@ -242,6 +242,18 @@ test('how long ago something was is not a difference', async () => {
     assert.equal((await compare(page('Seen 1 hour ago'), page('Seen 1 hour ago'), page('Seen 6 hours ago'))).differs, true);
 });
 
+test('how long an app has been running is not a difference', async () => {
+    const json = v => ({ kind: 'json', status: 200, text: JSON.stringify(v) }), info = n => ({ kind: 'text', status: 0, text: `mode:one\nuptime_in_seconds:${n}\nport:1` });
+    assert.equal((await compare(json({ uptime: 9, on: true }), json({ uptime: 9, on: true }), json({ uptime: 16, on: true }))).differs, false);
+    assert.equal((await compare(info(2), info(2), info(3))).differs, false);
+    const c = await compare(json({ uptime: 9, on: true }), json({ uptime: 9, on: true }), json({ uptime: 16, on: false }));
+    assert.equal(c.summary.replace(/<[^>]+>/g, ''), 'on was true, now false.');
+    // Milliseconds now, a day, and how much of the time a site was up.
+    assert.equal((await compare(json({ uptime: 9 }), json({ uptime: 9 }), json({ uptime: 9000 }))).differs, true);
+    assert.equal((await compare(info(2), info(2), info(86400))).differs, true);
+    assert.equal((await compare(json({ uptime: '99.9%' }), json({ uptime: '99.9%' }), json({ uptime: '97.2%' }))).differs, true);
+});
+
 test('a difference past the part that is kept is still a difference', async () => {
     assert.match((await compare({ text: 'a', whole: '1' }, { text: 'a', whole: '1' }, { text: 'a', whole: '2' })).summary, /different further on/);
     assert.equal((await compare({ text: 'a', whole: '1' }, { text: 'a', whole: '3' }, { text: 'a', whole: '2' })).differs, false);

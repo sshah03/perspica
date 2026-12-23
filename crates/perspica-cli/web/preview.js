@@ -80,6 +80,17 @@ function anHourLater(lines, first) {
     });
 }
 
+const UPTIME = /(\w*up_?time\w*"?(?:\s*[:=]\s*|\s)"?)(\d+(?:\.\d+)?)(?![\d.]|\s*%)/gi;
+
+/** An answer from a later run, where an app that ran for 9 seconds then has run for 16 now. Longer than checks take,
+    or another unit, is still a difference. */
+function upSince(o, first) {
+    if (o.kind === 'page' || o.error || first.error || !o.text) return o;
+    const had = [...first.text.matchAll(UPTIME)], near = (a, b) => Math.abs(a - b) <= (Math.min(a, b) > 1000 ? 120000 : 120);
+    let i = 0;
+    return { ...o, text: o.text.replace(UPTIME, (all, name, n) => { const was = had[i++]; return was?.[1] === name && near(+was[2], +n) ? name + was[2] : all; }) };
+}
+
 // How long something took, and the name of a commit, a token or another sum. When one of these isn't the same twice, the
 // next one isn't either, whichever part of it happened to match.
 const PASSING = [l => l.replace(/\b\d+(\.\d+)?(?= ?(ms|\u00b5s|s|secs?|seconds?)\b)/g, VARIES), l => l.replace(/\b(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,64}\b|(?<![\w.-])(?=[\w.-]*\d)(?=[\w.-]*[a-z])[\w.-]{16,}(?![\w.-])/gi, VARIES)];
@@ -424,6 +435,7 @@ async function compareOutputs(before, again, after, common = new Set(), about = 
     }
     const json = [before, again, after].every(o => o.kind === 'json' && !o.error);
     if (json) try { const vs = oneOrder([before, again, after].map(o => JSON.parse(o.text))); [before, again, after] = [before, again, after].map((o, i) => ({ ...o, text: JSON.stringify(vs[i]) })); } catch { /* it was cut off */ }
+    [again, after] = [again, after].map(o => upSince(o, before));
     // The same lines in another order isn't text that varies.
     const first = linesOf(before), all = [first, ...[again, after].map(o => anHourLater(linesOf(o), first))];
     const settled = runs => {
