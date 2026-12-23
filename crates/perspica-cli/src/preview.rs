@@ -526,7 +526,8 @@ impl Side {
         self.tidy(Output::failed(tail(&read_text(&self.data.join("app.log")).0))).error
     }
 
-    fn start(&mut self, start: &Start, http: &Http) -> Result<(), String> {
+    /// `web` is whether anything is going to be asked of it as a web app.
+    fn start(&mut self, start: &Start, web: bool, http: &Http) -> Result<(), String> {
         let log = self.data.join("app.log");
         let out = std::fs::File::create(&log).map_err(|e| e.to_string())?;
         let err = out.try_clone().map_err(|e| e.to_string())?;
@@ -539,13 +540,21 @@ impl Side {
         let began = Instant::now();
         while began.elapsed() < Duration::from_secs(60) {
             // 503 is how an app says that it isn't there yet. One that never says anything else is taken as it is.
-            if http.get(&self.url(&start.ready)).is_ok_and(|status| status != 503 || began.elapsed() > Duration::from_secs(30)) { return Ok(()); }
+            match http.get(&self.url(&start.ready)) {
+                Ok(status) if status != 503 || began.elapsed() > Duration::from_secs(30) => return Ok(()),
+                // A database, say. Commands can use it as it is.
+                Err(NoAnswer::NotWeb) if !web && began.elapsed() > Duration::from_secs(2) => return Ok(()),
+                _ => {}
+            }
             if let Some(Ok(Some(s))) = self.app.as_mut().map(Child::try_wait) {
                 return Err(format!("{ENDED} ({s}).\n{}", tail(&read_text(&log).0)));
             }
             std::thread::sleep(Duration::from_millis(80));
         }
         let other = self.app.as_ref().map(listening).unwrap_or_default();
+        if other.contains(&self.port.to_string()) {
+            return Err(format!("It listens on port {}, but it didn't answer a web request within a minute. Checks that are commands work without that, and pages and requests don't.\n{}", self.port, tail(&read_text(&log).0)));
+        }
         let other = if other.is_empty() { String::new() } else { format!(" It's listening on {} instead.", other.join(" and ")) };
         Err(format!("It didn't answer on port {} within a minute.{other} It has to listen on $PORT.\n{}", self.port, tail(&read_text(&log).0)))
     }
@@ -822,6 +831,9 @@ fn tail(text: &str) -> String {
     lines[lines.len().saturating_sub(40)..].join("\n")
 }
 
+/// Why a request got no answer. Either nothing listens there, or it's something other than a web app.
+enum NoAnswer { Nothing, NotWeb }
+
 /// Requests from a thread that isn't the server's own.
 struct Http { client: reqwest::Client, rt: tokio::runtime::Handle }
 
@@ -831,8 +843,8 @@ impl Http {
         Ok(Http { client, rt })
     }
 
-    fn get(&self, url: &str) -> Result<u16, String> {
-        self.rt.block_on(self.client.get(url).send()).map(|r| r.status().as_u16()).map_err(|e| e.to_string())
+    fn get(&self, url: &str) -> Result<u16, NoAnswer> {
+        self.rt.block_on(self.client.get(url).send()).map(|r| r.status().as_u16()).map_err(|e| if e.is_connect() { NoAnswer::Nothing } else { NoAnswer::NotWeb })
     }
 
     fn send(&self, base: &str, r: &Request, session: &Session) -> Result<Output, String> {
@@ -1072,7 +1084,8 @@ impl Runner {
         loop {
             let mut side = Side::new(dir)?;
             let Some(s) = &plan.start else { return Ok((side, false)) };
-            let up = side.start(s, http);
+            let web = plan.checks.is_empty() || plan.checks.iter().any(|c| !matches!(c.way, Way::Command { .. }));
+            let up = side.start(s, web, http);
             self.go_on()?;
             match up {
                 Ok(()) => return Ok((side, again)),
@@ -1514,6 +1527,20 @@ mod tests {
         assert!(began.elapsed() < Duration::from_secs(5));
         // Linux still counts a program in the group for a moment after it was killed.
         assert!((0..100).any(|_| { std::thread::sleep(Duration::from_millis(20)); empty(id) }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_is_no_web_app_is_enough_for_commands() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _in = rt.enter();
+        let http = Http::new(rt.handle().clone()).unwrap();
+        // It hangs up on whoever says something, as a database does with a web request.
+        let start: Start = serde_json::from_str(r#"{"run":"exec python3 -c 'import os, socket\ns = socket.create_server((\"127.0.0.1\", int(os.environ[\"PORT\"])))\nwhile True: s.accept()[0].close()'"}"#).unwrap();
+        let mut side = Side::new(&std::env::temp_dir()).unwrap();
+        let began = Instant::now();
+        side.start(&start, false, &http).unwrap();
+        assert!(began.elapsed() < Duration::from_secs(20));
     }
 
     #[test]
