@@ -73,7 +73,7 @@ Checks can also have `expect` (`change` or `same`), `as` for a login, `about` fo
 
 A page's steps are `click`, `fill`, `press`, `wait` and `command`. They take CSS selectors, or `text=` for the words on something. If a step doesn't find what it looks for in 5 seconds, the check stops there and shows you the page.
 
-Your app has to listen on `$PORT`. These are different for each version and each run:
+Your app has to listen on `$PORT`. It doesn't have to be a web app when all your checks are commands. These are different for each version and each run:
 
 | Variable | What it holds |
 |---|---|
