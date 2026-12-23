@@ -210,11 +210,13 @@ async fn same_code(State(state): State<Arc<AppState>>, req: Request, next: Next)
 // keep running a cached copy of the old one.
 const NO_CACHE: (header::HeaderName, &str) = (header::CACHE_CONTROL, "no-cache");
 
-/// The viewer as one self-contained page, with the result embedded, for `--format html`.
-pub fn export_html(result: &MultiFileResult) -> String {
+/// The viewer as one self-contained page, with the result embedded, for `--format html`. With `checks`, so is
+/// what they showed.
+pub fn export_html(result: &MultiFileResult, checks: Option<&serde_json::Value>) -> String {
     let mut v = serde_json::to_value(result).unwrap_or_default();
     // Only the model names, so the page can say which model wrote the analysis.
     v["capabilities"] = serde_json::json!({ "models": llm::claude_models() });
+    if let Some(c) = checks { v["preview"] = c.clone(); }
     // `</script>` inside a string would end the script tag early.
     let data = serde_json::to_string(&v).unwrap_or_default().replace("</", "<\\/").replace("<!--", "<\\u0021--");
     let favicon = format!("data:image/svg+xml,{}", include_str!("../web/favicon.svg").replace('#', "%23").replace('"', "'").replace('\n', " "));
@@ -227,8 +229,8 @@ pub fn export_html(result: &MultiFileResult) -> String {
         .replace("href=\"/favicon.svg\"", &format!("href=\"{favicon}\""))
         .replace("<link rel=\"stylesheet\" href=\"/style.css\">", &format!("<style>\n{}\n</style>", include_str!("../web/style.css")))
         .replace("<script src=\"/highlight.js\"></script>", &format!("<script>\n{}\n</script>", HIGHLIGHT_JS.replace("</script", "<\\/script")))
-        // A saved page has no code to run, so it goes without the Preview tab.
-        .replace("<script src=\"/preview.js\"></script>", "")
+        // A saved page can't run anything, so Preview is only there for the checks that already ran.
+        .replace("<script src=\"/preview.js\"></script>", &checks.map(|_| format!("<script>\n{}\n</script>", include_str!("../web/preview.js").replace("</script", "<\\/script"))).unwrap_or_default())
         .replace("<script src=\"/app.js\"></script>", &format!(
             "<script id=\"perspica-data\" type=\"application/json\">{data}</script>\n<script>\n{}\n</script>",
             include_str!("../web/app.js").replace("</script", "<\\/script")))

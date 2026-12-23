@@ -61,7 +61,7 @@ It also searches the rest of the repository for names that were renamed or remov
 
 The terminal shows the first 40 lines of new and deleted files. Use `--full-diff` for the rest, and `--show-noise` to expand mechanical changes.
 
-`--format html` saves the viewer as one file you can share. It includes any saved analysis and lessons, and leaves out your agent sessions. The file is called `perspica-review.html` unless you set `--out`.
+`--format html` saves the viewer as one file you can share. It includes any saved analysis and lessons, and leaves out your agent sessions. The file is called `perspica-review.html` unless you set `--out`. Add `--with-checks` to include what the checks in Preview showed. That puts their pictures, output and commands in the file, so look through them before you share it.
 
 `--json` prints the review as JSON. If you made the change with Claude Code or Codex, the JSON includes your prompts. If you plan to share it, use `--no-sessions` and leave out `-s` and `-d`.
 

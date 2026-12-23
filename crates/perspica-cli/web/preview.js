@@ -1029,6 +1029,8 @@ const FLAG = {
     broke: 'Broken', unexpected: 'Unexpected differences', missing: 'Expected differences that are missing', differs: 'Differences nobody asked about',
     planned: 'Differences you asked for', failed: 'Couldn\'t be checked', same: 'The same as before',
 };
+/** Whoever reads a saved page isn't the one who asked. */
+const flagName = f => S.static && { planned: 'Expected differences', differs: 'Other differences' }[f] || FLAG[f];
 const MARKS = { ok: 'You said it\'s fine', no: 'You said it\'s wrong', check: 'The check is wrong' };
 const wayOf = c => (c.as ? `as ${c.as}, ` : '') + bareWay(c);
 const bareWay = c => c.request ? `${(c.request.method || 'GET').toUpperCase()} ${c.request.path}` : c.page ? `${c.page}${c.steps?.length ? ` and ${c.steps.length} step${pl(c.steps.length)}` : ''}` : c.command;
@@ -1082,7 +1084,7 @@ function howHtml(it) {
     const list = script ? `<pre>${esc(script[1].slice(0, 6000))}</pre>` : c.steps?.length ? `<ol>${c.steps.map((s, i) => `<li${i === at ? ' class="stuck"' : ''}>${step(s)}${i === at ? '. The new version stops here.' : ''}${stepShots(it, i)}</li>`).join('')}</ol>`
         : c.request?.body != null ? `<pre>${esc(typeof c.request.body === 'string' ? c.request.body : JSON.stringify(c.request.body, null, 2))}</pre>` : '';
     const apart = it.apart?.length ? `<span class="b-apart">They look different after step ${it.apart[0].n + 1}</span>` : '', ran = c.command || c.request ? `<pre>${esc(wayOf(c))}</pre>` : `<p>Open ${code(c.page)}${c.as ? ` signed in as ${esc(c.as)}` : ''}${c.steps?.length ? ', then' : ''}</p>`;
-    return `<details class="b-how"><summary>How this was checked${apart}</summary>${ran}${list}${it.check.code?.length ? `<p>Code behind it ${codeLinks(it)}</p>` : ''}${it.flag !== 'same' && it.flag !== 'failed' ? `<p><button class="link-btn" data-b="check" data-i="${it.i}" title="The code is fine, and what it tried or expected isn't">${previewMark(it)?.v === 'check' ? 'The check is fine' : MARKS.check}</button></p>` : ''}</details>`;
+    return `<details class="b-how"><summary>How this was checked${apart}</summary>${ran}${list}${it.check.code?.length ? `<p>Code behind it ${codeLinks(it)}</p>` : ''}${!S.static && it.flag !== 'same' && it.flag !== 'failed' ? `<p><button class="link-btn" data-b="check" data-i="${it.i}" title="The code is fine, and what it tried or expected isn't">${previewMark(it)?.v === 'check' ? 'The check is fine' : MARKS.check}</button></p>` : ''}</details>`;
 }
 
 /** The two versions after a step, open for the first one where they differ. */
@@ -1123,7 +1125,7 @@ const gist = e => { const ls = e.split('\n').map(l => l.trim()).filter(Boolean);
 function cardHtml(it) {
     const m = previewMark(it), c = it.check, open = isOpen(it), same = alike(it), last = wrongBefore(it);
     const line = last ? 'You said No to this last time.' : it.error && same[0] !== it && !it.pic?.boxes.length ? `The same new error as in ${esc(same[0].check.title)}` : it.error ? `New error on the page: <code>${esc(truncate(it.error, 90))}</code>` : it.failed ? esc(gist(it.failed)) : same[0] !== it ? `The same change as in ${esc(same[0].check.title)}` : it.summary || (it.flag === 'missing' ? 'It works the same as before the change.' : '');
-    const asks = it.flag !== 'same' && it.flag !== 'failed', others = same.filter(o => o !== it).map(o => o.check.title);
+    const asks = !S.static && it.flag !== 'same' && it.flag !== 'failed', others = same.filter(o => o !== it).map(o => o.check.title);
     const mark = (v, label) => `<button class="pill-btn${m?.v === v ? ` on ${v}` : ''}" data-b="${v}" data-i="${it.i}" aria-pressed="${m?.v === v}"${m?.v === v ? ' title="Press again to undo"' : ''}>${label}</button>`;
     const head = `<header><button class="b-fold" data-b="fold" data-i="${it.i}" aria-expanded="${open}"><span class="chev"></span><h3>${esc(c.title)}</h3>${open ? '' : `<span class="b-short">${line}</span>`}</button>${m ? `<span class="b-off ${m.v}">${MARKS[m.v]}</span>` : ''}</header>`;
     if (!open) return `<article class="b-card folded${m ? ' marked' : ''}" id="b-${it.i}">${head}</article>`;
@@ -1136,15 +1138,15 @@ function cardHtml(it) {
         ${last ? note(`You said No to this last time${last.note ? `, and wrote “${esc(last.note)}”` : ''}. ${it.flag === 'same' ? 'The difference is gone.' : it.flag === 'missing' ? '' : 'It does something else now.'} <button class="link-btn" data-b="seen" data-i="${it.i}">Got it</button>`) : ''}
         ${m?.v === 'no' && B.data.results.saved_at > m.at ? note('It still does what it did when you called it wrong.') : ''}
         ${it.flag !== 'failed' && c.command && it.before.status && it.before.status === it.after.status ? note(`It ends with ${it.after.status} in both versions, which usually means it went wrong.`) : ''}
-        ${it.pages ? `<p class="muted b-real">On ${andList(it.pages.map(t => `“${esc(t)}”`), 8)}.${it.meant?.length ? ` You asked for it on ${andList(it.meant.map(t => `“${esc(t)}”`), 8)}.` : ''}</p>` : ''}`)}
+        ${it.pages ? `<p class="muted b-real">On ${andList(it.pages.map(t => `“${esc(t)}”`), 8)}.${it.meant?.length ? ` ${S.static ? 'It was expected' : 'You asked for it'} on ${andList(it.meant.map(t => `“${esc(t)}”`), 8)}.` : ''}</p>` : ''}`)}
         ${outputHtml(it)}
         ${asks ? `<div class="b-ask"><span>${it.flag === 'missing' && !it.moves && !it.shared ? 'Nothing is different here. Is that fine?' : 'Is this what you want?'}</span><div class="pill-group b-verdict" role="group" aria-label="Is this what you want?">${mark('ok', 'Yes')}${mark('no', 'No')}</div>${others.length ? `<span class="muted" title="${esc(others.join('\n'))}">Your answer also covers ${others.length === 1 ? `“${esc(truncate(others[0], 48))}”` : `${others.length} other checks`}</span>` : ''}</div>` : ''}
         ${m && m.v !== 'ok' ? `<input class="b-note" data-note="${it.i}" placeholder="${m.v === 'no' ? 'What should it do instead?' : 'What\'s wrong with the check?'} (optional)" value="${esc(m.note || '')}" aria-label="${m.v === 'no' ? 'What should it do instead?' : 'What\'s wrong with the check?'}">` : ''}
         ${howHtml(it)}
-        <footer>
+        ${S.static ? '<footer></footer>' : `<footer>
             ${c.request ? `<button class="link-btn" data-b="edit" data-i="${it.i}" title="Fills it in there. You send it">Try it in API</button>` : ''}
             ${c.page ? `<button class="link-btn" data-b="try" data-title="${esc(tried(it).title)}" title="Opens it in both versions, for you to do the steps">Try it in the app</button>` : ''}
-        </footer>
+        </footer>`}
     </article>`;
 }
 
@@ -1157,9 +1159,10 @@ function verdict() {
     if (n('unexpected')) say.push(`${n('unexpected')} unexpected difference${pl(n('unexpected'))}`);
     if (n('missing')) say.push(`${n('missing')} expected difference${pl(n('missing'))} missing`);
     if (say.length) return andList(say);
-    if (n('differs')) return `${n('differs')} difference${pl(n('differs'))} nobody asked about`;
+    if (n('differs')) return S.static ? `${n('differs')} difference${pl(n('differs'))}` : `${n('differs')} difference${pl(n('differs'))} nobody asked about`;
     const errors = B.items.filter(i => i.flag === 'planned' && i.error && !previewMark(i)).length;
-    if (n('planned')) return errors ? `Every difference was asked for, but ${errors === 1 ? 'one page has' : `${errors} pages have`} a new error` : 'Every difference was asked for';
+    const all = S.static ? 'Every difference was expected' : 'Every difference was asked for';
+    if (n('planned')) return errors ? `${all}, but ${errors === 1 ? 'one page has' : `${errors} pages have`} a new error` : all;
     if (!n('failed')) return 'It all works the same as before';
     return n('same') ? `${n('failed')} check${pl(n('failed'))} didn't work, and the rest is the same as before` : 'None of the checks worked';
 }
@@ -1298,6 +1301,7 @@ function appChecks() {
 /** The views this change has something for. */
 function views() {
     const d = B.data, starts = d?.plan?.start;
+    if (S.static) return ['checks'];
     // Without checks there may still be an app to use. A plan that only runs commands says there isn't.
     const app = d && !d.unavailable && (starts || !d.plan?.checks.length || touched().pages.length);
     return ['checks', ...(starts && endpoints().length ? ['api'] : []), ...(app ? ['app'] : [])];
@@ -1605,10 +1609,10 @@ function renderPreview() {
         return;
     }
     const all = ordered(), of = f => all.filter(i => i.flag === f);
-    const { gaps } = touched();
+    const gaps = S.static ? [] : touched().gaps;
     const section = f => {
         const its = of(f), shut = B.folded.page[f] && !its.some(wrongBefore);
-        return its.length ? `<section class="b-group${shut ? ' shut' : ''}" id="g-${f}"><header class="b-bar"><button class="b-fold" data-b="fold-group" data-g="${f}" aria-expanded="${!shut}"><span class="chev"></span><h3${f === 'broke' ? ' class="bad"' : ''}>${FLAG[f]}</h3><span class="n">${its.length}</span></button>${f === 'failed' ? '<button class="link-btn" data-b="fix-checks">Copy as a prompt…</button>' : ''}</header><div class="b-cards">${its.map(cardHtml).join('')}</div></section>` : '';
+        return its.length ? `<section class="b-group${shut ? ' shut' : ''}" id="g-${f}"><header class="b-bar"><button class="b-fold" data-b="fold-group" data-g="${f}" aria-expanded="${!shut}"><span class="chev"></span><h3${f === 'broke' ? ' class="bad"' : ''}>${flagName(f)}</h3><span class="n">${its.length}</span></button>${f === 'failed' && !S.static ? '<button class="link-btn" data-b="fix-checks">Copy as a prompt…</button>' : ''}</header><div class="b-cards">${its.map(cardHtml).join('')}</div></section>` : '';
     };
     const failed = error && !B.onlyStart && B.error !== 'You stopped it.', above = d.step && !B.onlyStart ? `<div class="b-running" id="b-live">${runningHtml()}</div>` : failed || d.plan_error ? `<div class="b-running">${error}</div>` : '';
     keepOpen(panel, () => { page(`${above}<div class="b-results${d.step && !B.onlyStart ? ' old' : ''}"><div id="b-top">${topHtml()}</div>
@@ -1632,7 +1636,7 @@ function topHtml() {
     const marked = v => B.items.filter(i => previewMark(i)?.v === v).length, repair = toRepair().length, n = B.data.results.checks.length;
     const note = html => `<p class="b-last"><span class="ic">!</span><span>${html}</span></p>`;
     return `<div><div class="b-title"><h2>${verdict()}</h2>${d.plan?.checks.length && !d.writing && !d.step ? `<button class="accent-btn${d.earlier || d.results.plan !== d.plan_id ? ' primary' : ''}" data-b="run">Run all checks</button>` : ''}</div>
-        <p>perspica tried ${n === 1 ? 'the same thing' : `the same ${n} things`} with the version from before this change and with your code now.${B.items.some(i => !['same', 'failed'].includes(i.flag)) ? ' Say which differences you want.' : ''}</p>
+        <p>perspica tried ${n === 1 ? 'the same thing' : `the same ${n} things`} with the version from before this change and with ${S.static ? 'the one after it' : 'your code now'}.${!S.static && B.items.some(i => !['same', 'failed'].includes(i.flag)) ? ' Say which differences you want.' : ''}</p>
         <p class="muted b-ago">${whenHtml()}</p></div>
         ${d.writing ? `<p class="b-last"><span>Claude Code is writing checks. <span id="b-writing">${writingHtml()}</span> <button class="link-btn" data-b="halt-writing">Stop</button></span></p>` : writeErrorHtml()}
         ${B.items.filter(i => i.after.first_try && !i.pages).map(i => note(`The new version failed at “${esc(i.check.title)}” the first time and got through it the second. <code>${esc(truncate(gist(i.after.first_try), 140))}</code> <button class="link-btn" data-b="goto" data-i="${i.i}">See it</button>`)).join('')}
@@ -1645,7 +1649,7 @@ function topHtml() {
 function renderPreviewHeader() {
     const d = B.data, n = previewOpen().length, has = d ? views() : ['checks'];
     const el = document.getElementById('preview-badge'), failed = B.error && B.error !== 'You stopped it.' && !d?.step;
-    el.classList.toggle('hidden', !n && !d?.step && !failed);
+    el.classList.toggle('hidden', !!S.static || !n && !d?.step && !failed);
     el.classList.toggle('busy', !!d?.step);
     el.classList.toggle('failed', !!failed);
     el.textContent = failed ? '!' : n || '';
@@ -1694,11 +1698,11 @@ function previewListHtml() {
     const d = B.data, hint = !d?.results ? 'What the code did before this change, and what it does now.' : '';
     // The same circles as in Files. Clicking one says it looks right.
     const row = it => {
-        const m = previewMark(it), asks = it.flag !== 'same' && it.flag !== 'failed', what = m ? `${MARKS[m.v]}. Press to undo` : 'It\'s fine (r)';
-        return `<div class="concept-row b-check${B.at === it.i ? ' current' : ''}" data-b="goto" data-i="${it.i}">${asks ? `<button class="mark ${m?.v || ''}" data-b="${m?.v || 'ok'}" data-i="${it.i}" aria-pressed="${!!m}" title="${what}" aria-label="${what}"></button>` : '<span class="mark none"></span>'}<button class="concept-title${m || !asks ? ' seen' : ''}" data-b="goto" data-i="${it.i}">${esc(it.check.title)}</button></div>`;
+        const m = previewMark(it), asks = !S.static && it.flag !== 'same' && it.flag !== 'failed', what = m ? `${MARKS[m.v]}. Press to undo` : 'It\'s fine (r)';
+        return `<div class="concept-row b-check${B.at === it.i ? ' current' : ''}" data-b="goto" data-i="${it.i}">${asks ? `<button class="mark ${m?.v || ''}" data-b="${m?.v || 'ok'}" data-i="${it.i}" aria-pressed="${!!m}" title="${what}" aria-label="${what}"></button>` : '<span class="mark none"></span>'}<button class="concept-title${m || it.flag === 'same' || it.flag === 'failed' ? ' seen' : ''}" data-b="goto" data-i="${it.i}">${esc(it.check.title)}</button></div>`;
     };
-    const parts = Object.keys(RANK).map(f => { const of = ordered().filter(i => i.flag === f); return of.length ? listGroup(f, FLAG[f], of.length, of.map(row).join('')) : ''; }).join('');
-    const look = B.items.filter(i => i.flag !== 'same' && i.flag !== 'failed').length, done = look - previewOpen().length;
+    const parts = Object.keys(RANK).map(f => { const of = ordered().filter(i => i.flag === f); return of.length ? listGroup(f, flagName(f), of.length, of.map(row).join('')) : ''; }).join('');
+    const look = S.static ? 0 : B.items.filter(i => i.flag !== 'same' && i.flag !== 'failed').length, done = look - previewOpen().length;
     return `<div class="toc-caption"><div class="cap-row"><b>Checks</b>${look ? `<span>${done} of ${look} answered</span>` : ''}</div>${look ? `<div class="progress"><span style="width:${Math.round(done / look * 100)}%"></span></div>` : ''}${hint ? `<div class="hint">${hint}</div>` : ''}</div><div class="concept-list b-list">${parts}</div>`;
 }
 
@@ -1721,7 +1725,7 @@ function drawPreview() {
 async function loadPreview() {
     const up = String(B.data?.ports), turn = B.turn;
     let d;
-    try { d = await (await fetch('/api/preview')).json(); } catch { return false; }
+    try { d = S.static ? S.data.preview : await (await fetch('/api/preview')).json(); } catch { return false; }
     // Both were stopped or started again since this was asked for, so it's about ones that are gone.
     if (turn !== B.turn) return loadPreview();
     // They may be starting again for a page that's being opened. That isn't being off, and it says itself how it goes.
@@ -1808,6 +1812,7 @@ const previewKeys = {
     o: () => { const it = B.items[B.at]; if (it) { B.open[it.key] = !isOpen(it); redraw([B.at]); goToCheck(B.at); } },
 };
 const markAt = v => {
+    if (S.static) return;
     if (B.at == null) { nextOpen(); return; }
     const it = B.items[B.at]; if (it && B.view === 'checks' && !['same', 'failed'].includes(it.flag)) { markPreview(B.at, v); if (v === 'ok' && previewMark(it)) nextOpen(); }
 };
@@ -1963,5 +1968,5 @@ function setupPreview() {
     B.width = store.get('preview-width', 0);
     loadPreview();
     // The agent may be writing the checks while this is open.
-    setInterval(lookAgain, 3000);
+    if (!S.static) setInterval(lookAgain, 3000);
 }
