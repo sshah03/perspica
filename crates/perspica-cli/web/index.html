@@ -25,17 +25,27 @@
                 </div>
                 <div id="source-title" class="source-title"></div>
             </div>
+            <div id="app-mode" role="group" aria-label="Mode">
+                <button data-app="review" title="Read the change (x switches)">Review</button>
+                <button data-app="preview" title="Use the product before and after the change (x switches)">Preview<span id="preview-badge" class="tab-count hidden"></span></button>
+            </div>
             <div class="header-right">
                 <button id="post-btn" class="plain-btn hidden"></button>
                 <button id="analyze-btn" class="accent-btn hidden"></button>
+                <button id="preview-copy" class="plain-btn hidden" data-b="feedback"></button>
                 <button class="icon-btn help-btn" id="help-btn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
             </div>
         </div>
         <div class="header-row header-tools">
             <div class="area-tabs" id="area-toggle" role="tablist" aria-label="Area">
-                <button class="area-tab active" data-area="review" role="tab" title="Review the diff (l switches)">Review<span id="review-progress" class="tab-count"></span></button>
+                <button class="area-tab active" data-area="review" role="tab" title="The diff (l switches)">Files<span id="review-progress" class="tab-count"></span></button>
                 <button class="area-tab" data-area="learn" role="tab" title="The concepts behind this change, with quizzes (l switches)">Learn<span id="learn-badge" class="tab-count hidden"></span></button>
                 <button class="area-tab" data-area="decisions" role="tab" title="How this change was decided, from your coding-agent sessions (d switches)">Decisions<span id="decisions-badge" class="tab-count hidden"></span></button>
+            </div>
+            <div class="area-tabs" id="preview-tabs" role="tablist" aria-label="Preview">
+                <button class="area-tab" data-view-tab="checks" role="tab" title="What came out differently">Checks</button>
+                <button class="area-tab" data-view-tab="api" role="tab" title="Send requests to both versions">API</button>
+                <button class="area-tab" data-view-tab="app" role="tab" title="Use both versions side by side">App</button>
             </div>
             <div id="nav-bar">
                 <button class="nav-btn" id="prev-change" title="Previous change (k)" aria-label="Previous change">▲</button>
@@ -49,6 +59,7 @@
                 <button class="pill-btn" data-mode="intent" title="Order by intent (i)">By intent</button>
                 <button class="pill-btn" data-mode="flow" title="Read in call order: entry points first, then what they call (r)">Reading order</button>
             </div>
+            <div id="preview-state" class="hidden" role="status"></div>
             <div class="menu-wrap">
                 <button class="ghost-btn" id="view-btn" aria-haspopup="menu" aria-expanded="false" title="Layout and display options">View <svg class="caret" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
                 <div class="menu hidden" id="view-menu" role="menu" aria-label="View options">
@@ -90,6 +101,7 @@
             <div id="diff-scroll"></div>
             <div id="review-end"></div>
             <section id="learn-panel" aria-label="Learn"></section>
+            <section id="preview-app" aria-label="App"></section>
         </main>
     </div>
 
@@ -118,6 +130,8 @@
                 <div class="shortcut-row"><span><span class="kbd">m</span></span><span>Show / hide mechanical changes</span></div>
                 <div class="shortcut-row"><span><span class="kbd">w</span></span><span>Wrap long lines</span></div>
                 <div class="shortcut-row"><span><span class="kbd">l</span></span><span>Switch between Review and Learn</span></div>
+                <div class="shortcut-row"><span><span class="kbd">x</span></span><span>Switch between Review and Preview</span></div>
+                <div class="shortcut-row"><span><span class="kbd">r</span> <span class="kbd">w</span></span><span>In Preview: yes, that is what I want / no (<span class="kbd">j</span> <span class="kbd">k</span> change check, <span class="kbd">o</span> opens it)</span></div>
                 <div class="shortcut-row"><span><span class="kbd">d</span></span><span>Switch to Decisions and back (<span class="kbd">j</span> <span class="kbd">k</span> change topic)</span></div>
                 <div class="shortcut-row"><span><span class="kbd">e</span> <span class="kbd">q</span></span><span>In Learn: explanation / quiz (<span class="kbd">j</span> <span class="kbd">k</span> change concept)</span></div>
                 <div class="shortcut-row"><span><span class="kbd">b</span></span><span>Toggle sidebar</span></div>
@@ -129,6 +143,7 @@
     </div>
 
     <script src="/highlight.js"></script>
+    <script src="/preview.js"></script>
     <script src="/app.js"></script>
 </body>
 </html>

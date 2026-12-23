@@ -85,7 +85,7 @@ impl Target {
                 let head = git_cmd(&["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
                 let head = head.trim();
                 let head = if head.is_empty() || head == "HEAD" { "HEAD" } else { head };
-                let dirty = git_cmd(&["status", "--porcelain", "--untracked-files=normal"]).is_ok_and(|s| !s.trim().is_empty());
+                let dirty = uncommitted() == Some(true);
                 format!("{head} vs {base}{}", if dirty { " (with uncommitted)" } else { "" })
             }
         }
@@ -117,6 +117,12 @@ impl Target {
     }
 }
 
+/// Whether there's anything uncommitted, other than perspica's own folder.
+fn uncommitted() -> Option<bool> {
+    let status = git_cmd(&["status", "--porcelain", "--untracked-files=normal"]).ok()?;
+    Some(status.lines().any(|l| !l.trim().is_empty() && !l.starts_with(&format!("?? {OWN_FOLDER}"))))
+}
+
 fn default_base() -> Option<String> {
     for cand in ["origin/HEAD", "origin/main", "origin/master", "main", "master"] {
         if git_cmd(&["rev-parse", "--verify", "--quiet", &format!("{cand}^{{commit}}")]).is_ok_and(|o| !o.trim().is_empty()) {
@@ -143,7 +149,7 @@ pub fn head_time(target: &Target) -> Option<i64> {
     let rev = match target {
         Target::Range(_, b) => b.clone(),
         // A branch with nothing uncommitted ends at its last commit.
-        Target::Branch { .. } if git_cmd(&["status", "--porcelain", "--untracked-files=normal"]).is_ok_and(|s| s.trim().is_empty()) => "HEAD".into(),
+        Target::Branch { .. } if uncommitted() == Some(false) => "HEAD".into(),
         _ => return None,
     };
     git_cmd(&["show", "-s", "--format=%ct", &format!("{rev}^{{commit}}")]).ok()?.trim().parse().ok()
@@ -153,7 +159,7 @@ pub fn head_time(target: &Target) -> Option<i64> {
 /// checkout, or commits in the range authored with the configured name/email.
 /// Someone else's PR or commits aren't: the local agent sessions aren't theirs.
 pub fn is_own_change(target: &Target) -> bool {
-    let dirty = || git_cmd(&["status", "--porcelain", "--untracked-files=normal"]).is_ok_and(|s| !s.trim().is_empty());
+    let dirty = || uncommitted() == Some(true);
     let range = match target {
         Target::Staged | Target::WorkingTree(_) => return true,
         Target::Branch { merge_base, .. } => {
@@ -230,6 +236,9 @@ pub fn collect_leaving_index(target: &Target) -> Result<Vec<GitFileDiff>, String
     collect_with(target, true)
 }
 
+/// What you tell perspica about the repository. It isn't part of the change, unless it's tracked.
+const OWN_FOLDER: &str = ".perspica/";
+
 const LEAVE_INDEX: [&str; 2] = ["-c", "diff.autoRefreshIndex=false"];
 
 /// Changes whenever the target's code might have. Reads no file contents, so it's cheap to ask often.
@@ -244,12 +253,149 @@ pub fn signature(target: &Target) -> Result<String, String> {
         let root = repo_root().ok_or("not inside a git work tree")?;
         let untracked = git_cmd(&["ls-files", "--others", "--exclude-standard", "-z", "--full-name", ":/"])?;
         // Every other part of the raw output is a path. The rest start with a colon.
-        for path in raw.split('\0').filter(|p| !p.starts_with(':')).chain(untracked.split('\0')).filter(|p| !p.is_empty()) {
+        for path in raw.split('\0').filter(|p| !p.starts_with(':')).chain(untracked.split('\0').filter(|p| !p.starts_with(OWN_FOLDER))).filter(|p| !p.is_empty()) {
             out.push_str(path);
             out.push_str(&file_stamp(&root.join(path)));
         }
     }
     Ok(out)
+}
+
+/// The commit to run as the old version, when the new one is the working tree.
+pub fn old_commit(target: &Target) -> Result<String, String> {
+    let rev = match target {
+        Target::Branch { merge_base, .. } => merge_base.clone(),
+        Target::WorkingTree(r) => r.clone(),
+        _ => return Err("Preview compares the code you have checked out with an earlier commit. Open your branch or your uncommitted changes to use it.".into()),
+    };
+    git_cmd(&["rev-parse", "--verify", &format!("{rev}^{{commit}}")]).map(|s| s.trim().to_string())
+}
+
+/// Puts the code at `commit` in `dir`, as a clone that borrows this repository's objects. An existing copy
+/// is moved to the commit and keeps what was built in it.
+pub fn copy_at(root: &std::path::Path, commit: &str, dir: &std::path::Path) -> Result<(), String> {
+    let at = dir.display().to_string();
+    if !dir.join(".git").exists() {
+        let from = root.display().to_string();
+        if git_cmd(&["-C", &from, "rev-parse", "--is-shallow-repository"])?.trim() == "true" {
+            borrow_shallow(&from, dir).inspect_err(|_| { let _ = std::fs::remove_dir_all(dir); })?;
+        } else {
+            git_cmd(&["clone", "-q", "--shared", "--no-checkout", &from, &at])?;
+        }
+    }
+    git_cmd(&["-C", &at, "checkout", "-q", "--force", "--detach", commit])?;
+    for (path, commit) in submodules(root, commit)? {
+        copy_at(&root.join(&path), &commit, &dir.join(&path)).map_err(|e| format!("The submodule {path} doesn't have {commit} here. `git submodule update --init` may fetch it. {e}"))?;
+    }
+    Ok(())
+}
+
+/// What `git clone --shared` does, for a repository without its whole history. Git copies all of such a one
+/// instead, and can't when some of it was never downloaded either.
+fn borrow_shallow(from: &str, dir: &std::path::Path) -> Result<(), String> {
+    let wrong = |e: std::io::Error| format!("Couldn't copy the repository: {e}");
+    let of = |what: &str| git_cmd(&["-C", from, "rev-parse", "--path-format=absolute", "--git-path", what]).map(|p| p.trim_end_matches('\n').to_string());
+    let format = git_cmd(&["-C", from, "rev-parse", "--show-object-format"])?;
+    let at = dir.display().to_string();
+    git_cmd(&["-c", "init.defaultRefFormat=files", "init", "-q", &format!("--object-format={}", format.trim()), &at])?;
+    let git = dir.join(".git");
+    std::fs::create_dir_all(git.join("objects/info")).map_err(wrong)?;
+    std::fs::write(git.join("objects/info/alternates"), of("objects")? + "\n").map_err(wrong)?;
+    std::fs::copy(of("shallow")?, git.join("shallow")).map_err(wrong)?;
+    // Builds ask for tags, to know their version.
+    let refs = git_cmd(&["-C", from, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/tags"])?;
+    std::fs::write(git.join("packed-refs"), refs.replace(" refs/heads/", " refs/remotes/origin/")).map_err(wrong)?;
+    git_cmd(&["-C", &at, "config", "remote.origin.url", from]).map(|_| ())
+}
+
+/// Tells apart the code in a working tree as it is now, with what isn't committed. `.perspica` is left out.
+pub fn now_id(root: &std::path::Path) -> Result<String, String> {
+    let at = root.display().to_string();
+    let mut all = git_cmd(&["-C", &at, "rev-parse", "HEAD"])?;
+    all += &git_cmd(&["-C", &at, LEAVE_INDEX[0], LEAVE_INDEX[1], "diff", "--no-ext-diff", "--no-textconv", "--no-relative", "--binary", "HEAD"])?;
+    for path in git_cmd(&["-C", &at, "ls-files", "-z", "--others", "--exclude-standard"])?.split('\0').filter(|p| !p.is_empty() && !p.starts_with(".perspica/")) {
+        all += &format!("\n{path} {}", file_id(&root.join(path)));
+    }
+    for (path, _) in submodules(root, "HEAD")? { all += &format!("\n{path} {}", now_id(&root.join(&path))?); }
+    Ok(crate::saved::text_id(&all))
+}
+
+/// A file's size and when it was changed, or those of everything in a folder.
+pub fn file_id(path: &std::path::Path) -> String {
+    let Ok(meta) = std::fs::metadata(path) else { return String::new() };
+    if meta.is_dir() {
+        let mut all: Vec<_> = std::fs::read_dir(path).into_iter().flatten().flatten().map(|f| f.path()).collect();
+        all.sort();
+        return all.iter().map(|p| format!("{} {}\n", p.display(), file_id(p))).collect();
+    }
+    let when = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+    format!("{} {when}", meta.len())
+}
+
+/// The submodules a commit has, and the commit each is at. Ones that were never downloaded are left out.
+fn submodules(root: &std::path::Path, commit: &str) -> Result<Vec<(String, String)>, String> {
+    let tree = git_cmd(&["-C", &root.display().to_string(), "ls-tree", "-rz", "--full-tree", commit])?;
+    Ok(tree.split('\0').filter_map(|l| {
+        let (about, path) = l.strip_prefix("160000 commit ")?.split_once('\t')?;
+        root.join(path).join(".git").exists().then(|| (path.to_string(), about.to_string()))
+    }).collect())
+}
+
+/// Puts the code as it is now in `dir`, with what isn't committed. Ignored files stay out.
+pub fn copy_now(root: &std::path::Path, dir: &std::path::Path, built: bool) -> Result<(), String> {
+    let (from, at) = (root.display().to_string(), dir.display().to_string());
+    let head = git_cmd(&["-C", &from, "rev-parse", "HEAD"])?;
+    copy_at(root, head.trim(), dir)?;
+    // Files that were untracked last time and are gone now. What was built is ignored, and stays.
+    // When it was built from this same code, what isn't ignored stays too.
+    if !built { git_cmd(&["-C", &at, "clean", "-fdq"])?; }
+    let edited = git_cmd(&["-C", &from, LEAVE_INDEX[0], LEAVE_INDEX[1], "diff", "--no-relative", "--no-renames", "--name-only", "-z", "HEAD"])?;
+    let untracked = git_cmd(&["-C", &from, "ls-files", "-z", "--others", "--exclude-standard"])?;
+    let subs: Vec<String> = submodules(root, "HEAD")?.into_iter().map(|(p, _)| p).collect();
+    for path in &subs { copy_now(&root.join(path), &dir.join(path), built)?; }
+    for path in edited.split('\0').chain(untracked.split('\0')).filter(|p| !p.is_empty() && !p.ends_with('/') && !subs.iter().any(|s| s == p)) {
+        copy_tree(&root.join(path), &dir.join(path)).map_err(|e| format!("Couldn't copy {path}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Makes `to` the same as `from`: a file, a folder, a link, or nothing.
+pub fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    match to.symlink_metadata() {
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(to)?,
+        Ok(_) => std::fs::remove_file(to)?,
+        Err(_) => {}
+    }
+    let Ok(meta) = from.symlink_metadata() else { return Ok(()) };
+    if let Some(parent) = to.parent() { std::fs::create_dir_all(parent)?; }
+    if meta.is_symlink() {
+        let target = std::fs::read_link(from)?;
+        #[cfg(unix)]
+        return std::os::unix::fs::symlink(target, to);
+        #[cfg(not(unix))]
+        return if from.is_dir() { std::os::windows::fs::symlink_dir(target, to) } else { std::os::windows::fs::symlink_file(target, to) };
+    }
+    if meta.is_dir() {
+        std::fs::create_dir(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        return Ok(());
+    }
+    // Sockets and the like aren't files to copy.
+    if meta.is_file() { std::fs::copy(from, to)?; }
+    Ok(())
+}
+
+pub fn is_tracked(dir: &std::path::Path, path: &str) -> bool {
+    git_cmd(&["-C", &dir.display().to_string(), "ls-files", "-z", "--", path]).is_ok_and(|s| !s.is_empty())
+}
+
+/// Ignored files at the top of the repository, which a copy doesn't have.
+pub fn ignored_files(root: &std::path::Path) -> Vec<String> {
+    git_cmd(&["-C", &root.display().to_string(), "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"]).unwrap_or_default()
+        .split('\0').filter(|p| !p.is_empty() && !p.contains(".DS_Store") && !p.trim_end_matches('/').contains('/')).map(str::to_string).collect()
 }
 
 /// A file's size and when it was last written.
@@ -367,7 +513,7 @@ fn collect_with(target: &Target, leave_index: bool) -> Result<Vec<GitFileDiff>, 
 fn untracked_files(root: &std::path::Path) -> Result<Vec<GitFileDiff>, String> {
     let list = git_cmd(&["ls-files", "--others", "--exclude-standard", "-z", "--full-name", ":/"])?;
     let mut out = Vec::new();
-    for path in list.split('\0').filter(|p| !p.is_empty()) {
+    for path in list.split('\0').filter(|p| !p.is_empty() && !p.starts_with(OWN_FOLDER)) {
         let full = root.join(path);
         if full.is_dir() {
             continue; // nested repositories
@@ -624,7 +770,7 @@ pub fn reviewed_commit(target: &Target) -> Result<String, String> {
     match target {
         Target::Range(_, b) => git_cmd(&["rev-parse", b]).map(|s| s.trim().to_string()),
         Target::Branch { .. } => {
-            if git_cmd(&["status", "--porcelain", "--untracked-files=normal"]).is_ok_and(|s| !s.trim().is_empty()) {
+            if uncommitted() == Some(true) {
                 return Err("This review includes changes that aren't committed. Commit and push them, then post.".into());
             }
             git_cmd(&["rev-parse", "HEAD"]).map(|s| s.trim().to_string())
@@ -926,6 +1072,32 @@ mod tests {
                 assert_eq!(few, all);
             }
         }
+    }
+
+    #[test]
+    fn copies_a_repository_that_was_only_partly_downloaded() {
+        let all = std::env::temp_dir().join(format!("perspica-shallow-{}", std::process::id()));
+        std::fs::create_dir_all(all.join("whole")).unwrap();
+        let (whole, part, copy) = (all.join("whole").display().to_string(), all.join("part").display().to_string(), all.join("copy"));
+        let git = |at: &str, args: &[&str]| git_cmd(&[&["-C", at, "-c", "user.name=t", "-c", "user.email=t@example.com"], args].concat()).unwrap();
+        git(&whole, &["init", "-q", "-b", "main"]);
+        git(&whole, &["config", "uploadpack.allowFilter", "true"]);
+        for text in ["one", "two", "three", "four"] {
+            std::fs::write(all.join("whole/a.txt"), text).unwrap();
+            git(&whole, &["add", "."]);
+            git(&whole, &["commit", "-qm", text]);
+        }
+        git(&whole, &["tag", "v1"]);
+        git_cmd(&["clone", "-q", "--filter=blob:none", "--depth", "3", &format!("file://{whole}"), &part]).unwrap();
+        // Only the last one is there now, and one before it is read, as for a review.
+        git(&part, &["diff", "HEAD~1", "HEAD"]);
+        let old = git(&part, &["rev-parse", "HEAD~1"]);
+        copy_at(all.join("part").as_path(), old.trim(), &copy).unwrap();
+        assert_eq!(std::fs::read_to_string(copy.join("a.txt")).unwrap(), "three");
+        let at = copy.display().to_string();
+        assert_eq!(git(&at, &["describe", "--tags", "v1"]).trim(), "v1");
+        assert_eq!(git(&at, &["status", "--porcelain"]), "");
+        std::fs::remove_dir_all(&all).unwrap();
     }
 
     #[test]

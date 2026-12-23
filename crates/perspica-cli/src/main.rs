@@ -1,6 +1,10 @@
 mod git;
 mod render_tty;
 mod review;
+mod preview;
+mod writer;
+mod browser;
+mod door;
 mod render_json;
 mod intel;
 mod llm;

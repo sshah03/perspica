@@ -18,6 +18,7 @@ const S = {
     wrap: store.get('wrap', false),
     tab: 'outline',        // sidebar tab: 'outline' (maps the current review order) | 'changes' (flat index)
     overviewCollapsed: store.get('overviewCollapsed', false),
+    checkShut: store.get('checkShut', {}),
     onlyUnviewed: false,   // sidebar shows only what isn't marked viewed
     progress: { v: {}, done: {}, checked: {} }, // what's been reviewed (see Progress), saved per review
     expandedNoise: new Set(), // "fi:hi" hunks the user opened despite hideNoise
@@ -132,8 +133,10 @@ async function init() {
     setupListeners();
     setupSidebarResize();
     restoreFromUrl(hash.get('at'));
+    if (typeof setupPreview === 'function') setupPreview(); else document.querySelectorAll('#app-mode, #preview-tabs').forEach(el => el.remove());
     if (!S.static) loadPr();
     watchForChanges();
+    if (!S.static && hash.get('area') === 'preview') { B.view = hash.get('view') || 'checks'; setArea('preview'); }
     if (hash.get('area') === 'learn') { S.concept = hash.get('concept'); setArea('learn'); }
     if (hash.get('area') === 'decisions') { S.topic = hash.get('topic'); setArea('decisions'); }
 }
@@ -166,7 +169,7 @@ function syncUrl() {
         const k = order[S.currentHunk];
         let hash = `view=${S.mode}`;
         if (S.area !== 'review') {
-            hash = S.area === 'learn' ? 'area=learn' + (currentConcept() ? `&concept=${currentConcept().id}` : '')
+            hash = S.area === 'preview' ? 'area=preview' + (B.view === 'checks' ? '' : `&view=${B.view}`) : S.area === 'learn' ? 'area=learn' + (currentConcept() ? `&concept=${currentConcept().id}` : '')
                 : 'area=decisions' + (currentTopic() ? `&topic=${currentTopic().id}` : '');
             if (location.hash.slice(1) !== hash) history.replaceState(null, '', '#' + hash);
             return;
@@ -414,6 +417,7 @@ function renderHeader() {
         if (b.dataset.mode === 'flow') b.classList.toggle('hidden', !hasFlow());
     });
     document.querySelectorAll('#area-toggle [data-area]').forEach(b => { b.classList.toggle('active', b.dataset.area === S.area); b.setAttribute('aria-selected', String(b.dataset.area === S.area)); });
+    document.querySelectorAll('#app-mode [data-app]').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.app === 'preview') === (S.area === 'preview'))));
     const lp = learnProgress();
     const badge = document.getElementById('learn-badge');
     const writing = Object.keys(S.learnBusy).length > 0;
@@ -691,15 +695,16 @@ function checkItems() {
 }
 function checkCount() {
     const { facts, notes } = checkItems();
-    return [...facts, ...notes].filter(x => !S.progress.checked[x.key]).length;
+    return [...facts, ...notes].filter(x => !S.progress.checked[x.key]).length + previewOpenItems().length;
 }
 
+const previewOpenItems = () => S.static || typeof previewBad !== 'function' ? [] : previewBad();
 function renderCheck() {
     const { facts, notes } = checkItems();
-    const all = [...facts, ...notes];
-    const open = all.filter(x => !S.progress.checked[x.key]).length;
+    const all = [...facts, ...notes], tried = previewOpenItems();
+    const open = checkCount();
     const haveModel = hasLlmGroups();
-    if (!all.length) {
+    if (!all.length && !tried.length) {
         return `<div class="check-card empty"><div class="ov-label">Before merging</div>
             <div class="check-empty"><span class="ok-mark">✓</span> No stale references, missed call sites or newly unused code. This doesn't check whether the change behaves correctly.${haveModel || S.static ? '' : ' Analyze… adds the model’s notes.'}</div></div>`;
     }
@@ -715,15 +720,21 @@ function renderCheck() {
     const sortedNotes = [...notes].sort(byDone);
     const NOTES_SHOWN = 2;
     const shownNotes = S.checkOpen ? sortedNotes : sortedNotes.slice(0, NOTES_SHOWN);
-    const group = (label, hint, rows, cls = '') => rows.length ? `<div class="check-group ${cls}"><div class="check-sub">${label} <span class="n">${rows.length}</span>${hint ? `<span class="hint">${hint}</span>` : ''}</div>` : '';
-    return `<div class="check-card">
-        <div class="ov-label">Before merging <span class="muted">· ${open ? `${open} open` : 'all checked'}</span></div>
-        ${group('Likely to break', 'found in the code', breaks)}${breaks.map(factRow).join('')}${breaks.length ? '</div>' : ''}
-        ${group('Behavior may change', 'same name, new source', behavior)}${behavior.map(factRow).join('')}${behavior.length ? '</div>' : ''}
-        ${group('Cleanup', 'left unused by this change', cleanup)}${cleanup.map(factRow).join('')}${cleanup.length ? '</div>' : ''}
-        ${group('Model notes', 'unverified', sortedNotes, 'notes')}${shownNotes.map(noteRow).join('')}
-            ${sortedNotes.length > NOTES_SHOWN ? `<button class="link-btn more" data-action="toggle-check">${S.checkOpen ? 'Show fewer' : `${sortedNotes.length - NOTES_SHOWN} more`}</button>` : ''}${sortedNotes.length ? '</div>' : ''}
-        ${open ? '<button class="plain-btn as-prompt" data-action="copy-prompt">Copy as a prompt…</button>' : ''}
+    const TRIED_SHOWN = 5;
+    const triedRow = (it) => `<div class="check-row"><div class="check-body"><button class="link-btn" data-b="goto" data-i="${it.i}">${esc(it.check.title)}</button>${{ broke: ' is broken', missing: ' was meant to change and didn\'t' }[it.flag] || ''}</div></div>`;
+    const shut = S.checkShut, chev = '<span class="chev"></span>';
+    const group = (key, label, hint, n, rows) => n ? `<div class="check-group${shut[key] ? ' shut' : ''}"><button class="check-sub" data-check-fold="${key}" aria-expanded="${!shut[key]}">${chev}${label} <span class="n">${n}</span><span class="hint">${hint}</span></button><div class="check-rows">${rows}</div></div>` : '';
+    const more = (label) => `<button class="link-btn more" data-action="toggle-check">${label}</button>`;
+    return `<div class="check-card${shut.all ? ' shut' : ''}">
+        <button class="ov-label" data-check-fold="all" aria-expanded="${!shut.all}">Before merging <span class="muted">· ${open ? `${open} open` : 'all checked'}</span>${chev}</button>
+        <div class="check-all">
+        ${group('preview', 'Different in Preview', 'both versions were run', tried.length, tried.slice(0, TRIED_SHOWN).map(triedRow).join('') + (tried.length > TRIED_SHOWN ? `<button class="link-btn more" data-b="checks">${tried.length - TRIED_SHOWN} more in Preview</button>` : ''))}
+        ${group('breaks', 'Likely to break', 'found in the code', breaks.length, breaks.map(factRow).join(''))}
+        ${group('behavior', 'Behavior may change', 'same name, new source', behavior.length, behavior.map(factRow).join(''))}
+        ${group('cleanup', 'Cleanup', 'left unused by this change', cleanup.length, cleanup.map(factRow).join(''))}
+        ${group('notes', 'Model notes', 'unverified', sortedNotes.length, shownNotes.map(noteRow).join('') + (sortedNotes.length > NOTES_SHOWN ? more(S.checkOpen ? 'Show fewer' : `${sortedNotes.length - NOTES_SHOWN} more`) : ''))}
+        ${all.some(x => !S.progress.checked[x.key]) ? '<button class="plain-btn as-prompt" data-action="copy-prompt">Copy as a prompt…</button>' : ''}
+        </div>
     </div>`;
 }
 
@@ -734,8 +745,7 @@ function setChecked(key, on, input) {
     if (!row) { renderOverview(); return; }
     // Update in place; re-sort once the pointer leaves, so rows don't move under it.
     row.classList.toggle('done', on);
-    const { facts, notes } = checkItems();
-    const open = [...facts, ...notes].filter(x => !S.progress.checked[x.key]).length;
+    const open = checkCount();
     const label = card.querySelector('.ov-label .muted');
     if (label) label.textContent = `· ${open ? `${open} open` : 'all checked'}`;
     const quick = document.querySelector('#overview .quick-open');
@@ -757,6 +767,7 @@ function locLink(path, line) {
 function renderSidebar() {
     const el = document.getElementById('toc-content');
     el.classList.remove('path');
+    if (S.area === 'preview') { el.innerHTML = previewListHtml(); return; }
     if (S.area === 'learn') { el.innerHTML = renderConceptList(); return; }
     if (S.area === 'decisions') { el.innerHTML = renderTopicList(); return; }
     document.querySelectorAll('.sidebar-tab').forEach(b => {
@@ -1124,6 +1135,8 @@ function groupIntroHtml(g) {
         if (g.flow.called_by.length) bits.push(`Called by ${g.flow.called_by.map(link).join(', ')}`);
         if (g.flow.calls.length) bits.push(`Calls ${g.flow.calls.map(link).join(', ')}`);
         if (g.reach?.via.length > 2) bits.push(`Changed tests reach it via ${esc(g.reach.via.join(' → '))}`);
+        const seen = S.static || typeof previewSeen !== 'function' ? '' : previewSeen(namesIn(g));
+        if (seen) bits.push(seen);
         if (bits.length) parts.push(`<div class="flow-links">${bits.join(' · ')}</div>`);
     }
     if (g.requirement) parts.push(`<div class="asked">You asked: <q>${esc(g.requirement.quote)}</q> <button class="link-btn" data-req="${esc(g.requirement.id)}">${esc(g.requirement.id)}</button></div>`);
@@ -2229,14 +2242,21 @@ function learnProgress() {
     return { total: cs.length, passed: cs.filter(c => quizScore(c).passed).length };
 }
 
+/** Between reading the change and using it. */
+function switchApp() { if (!S.static) setArea(S.area === 'preview' ? S.reviewArea || 'review' : 'preview'); }
+
 function setArea(area) {
     if (area === S.area) return;
     if (S.area === 'review') S.reviewScroll = window.scrollY;
+    // Review and Preview each open where they were left.
+    if (S.area === 'preview') B.scroll[B.view] = window.scrollY; else S.reviewArea = S.area;
     S.area = area;
+    document.body.classList.toggle('mode-preview', area === 'preview');
     // Decisions uses Learn's layout: a list in the sidebar, one page beside it.
     document.body.classList.toggle('area-learn', area !== 'review');
     renderHeader(); renderSidebar();
-    if (area === 'learn') { renderLearn(); window.scrollTo({ top: 0 }); }
+    if (area === 'preview') { renderPreview(); window.scrollTo({ top: B.scroll[B.view] || 0 }); }
+    else if (area === 'learn') { renderLearn(); window.scrollTo({ top: 0 }); }
     else if (area === 'decisions') { renderDecisions(); window.scrollTo({ top: 0 }); }
     else { renderOverview(); window.scrollTo({ top: S.reviewScroll }); }
     syncUrl();
@@ -3252,6 +3272,14 @@ function setupListeners() {
             if (S.area === 'learn') { setArea('review'); setTimeout(() => jumpToEntry(+entry.dataset.entry), 0); return; }
             jumpToEntry(+entry.dataset.entry); return;
         }
+        const cf = t.closest('[data-check-fold]');
+        if (cf) {
+            const key = cf.dataset.checkFold, shut = !S.checkShut[key];
+            S.checkShut[key] = shut; store.set('checkShut', S.checkShut);
+            cf.setAttribute('aria-expanded', String(!shut));
+            cf.parentElement.classList.toggle('shut', shut);
+            return;
+        }
         const gt = t.closest('[data-group-toggle]');
         if (gt) { gt.closest('.toc-group').classList.toggle('collapsed'); return; }
         const jg = t.closest('[data-jump-group]');
@@ -3281,8 +3309,13 @@ function setupListeners() {
         }
         if (modalOpen || e.metaKey || e.ctrlKey || e.altKey) return;
         if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+        if (S.area === 'preview') {
+            const fn = { ...previewKeys, x: switchApp, l: () => setArea('learn'), d: () => setArea('decisions'), b: toggleSidebar, t: toggleTheme, '?': () => document.getElementById('shortcut-modal').classList.toggle('hidden') }[e.key];
+            if (fn) { fn(); e.preventDefault(); }
+            return;
+        }
         if (S.area === 'decisions') {
-            const decisionKeys = {
+            const decisionKeys = { x: switchApp,
                 d: () => setArea('review'), l: () => setArea('learn'), j: () => stepTopic(1), k: () => stepTopic(-1),
                 b: toggleSidebar, t: toggleTheme,
                 '?': () => document.getElementById('shortcut-modal').classList.toggle('hidden'),
@@ -3292,7 +3325,7 @@ function setupListeners() {
             return;
         }
         if (S.area === 'learn') {
-            const learnKeys = {
+            const learnKeys = { x: switchApp,
                 l: () => setArea('review'), d: () => setArea('decisions'), j: () => stepConcept(1), k: () => stepConcept(-1),
                 e: () => setLearnTab('explain'), q: () => setLearnTab('quiz'),
                 b: toggleSidebar, t: toggleTheme,
@@ -3303,7 +3336,7 @@ function setupListeners() {
             return;
         }
         const keys = {
-            l: () => setArea('learn'), d: () => setArea('decisions'),
+            l: () => setArea('learn'), d: () => setArea('decisions'), x: switchApp,
             j: () => navigateChange(1), k: () => navigateChange(-1),
             n: () => jumpSection(1), p: () => jumpSection(-1),
             f: () => switchMode('files'), i: () => switchMode('intent'), r: () => switchMode('flow'),
@@ -3446,7 +3479,9 @@ function showStale(now) {
 }
 
 /** Review the code as it is now. The page reloads, and the URL brings you back to where you were. */
-async function refreshReview(btn) {
+async function refreshReview(btn, sure = false) {
+    // Both versions stop with it. preview.js isn't in an exported page, and neither is this button.
+    if (!sure) { clearing('Clear and refresh', () => refreshReview(btn, true), true); return; }
     btn.disabled = true;
     btn.textContent = 'Refreshing…';
     try {
