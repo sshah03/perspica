@@ -1263,7 +1263,7 @@ impl Runner {
         // One browser does all of it. What it keeps for one check is never seen by another.
         let mut browser = None;
         let stumbled = std::cell::RefCell::new(vec![]);
-        let mut pass = |dir: &Path, which: &str, earlier: &[Output], worked: &dyn Fn(usize) -> bool, olds: &dyn Fn(usize) -> Option<[Output; 2]>| -> Result<Vec<Output>, String> {
+        let mut pass = |dir: &Path, which: &str, earlier: &[Output], longest: &dyn Fn(usize) -> Option<u64>, worked: &dyn Fn(usize) -> bool, olds: &dyn Fn(usize) -> Option<[Output; 2]>| -> Result<Vec<Output>, String> {
             let start = || {
                 let up = self.start_one(dir, plan, &http);
                 self.go_on()?;
@@ -1317,14 +1317,24 @@ impl Runner {
                         if were[0].image != were[1].image && !second.went_wrong(c) { out.image_again = second.image; }
                         really += 1;
                     }
+                } else if out.kind != "page" && longest(i).is_some_and(|ms| out.ms > ms * 5 + 3000) {
+                    // The same answer after a much longer wait. The computer may have been busy just then.
+                    if out.saved {
+                        drop(side.take());
+                        side = Some(start()?);
+                    }
+                    let second = side.as_ref().expect("started above").check(c, plan, &http, &mut browser, patience);
+                    self.go_on()?;
+                    out.ms = out.ms.min(second.ms);
+                    out.saved |= second.saved;
                 }
                 saved = out.saved;
                 Ok(out)
             }).collect()
         };
-        let before = pass(&old, "old version", &[], &|_| false, &|_| None)?;
-        let again = pass(&old, "old version again", &before, &|_| false, &|_| None)?;
-        let after = pass(&new, "new version", &[], &|i| [&before, &again].iter().any(|o| !o[i].went_wrong(&plan.checks[i])),
+        let before = pass(&old, "old version", &[], &|_| None, &|_| false, &|_| None)?;
+        let again = pass(&old, "old version again", &before, &|_| None, &|_| false, &|_| None)?;
+        let after = pass(&new, "new version", &[], &|i| Some(before[i].ms.max(again[i].ms)), &|i| [&before, &again].iter().any(|o| !o[i].went_wrong(&plan.checks[i])),
             &|i| {
                 let (a, b) = (&before[i], &again[i]);
                 let look = if a.same_as(b) { plan.checks[i].expect != Some(Expect::Change) } else { a.image != b.image && (a.moving.is_empty() || b.moving.is_empty()) };

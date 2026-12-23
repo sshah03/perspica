@@ -254,6 +254,18 @@ test('how long an app has been running is not a difference', async () => {
     assert.equal((await compare(json({ uptime: '99.9%' }), json({ uptime: '99.9%' }), json({ uptime: '97.2%' }))).differs, true);
 });
 
+test('taking far longer is a difference, and far less is what a change can be for', async () => {
+    const took = (...ms) => compare(...ms.map(ms => ({ text: 'a', ms }))), flag = (c, expect) => page.run(`flagOf(${JSON.stringify(c)}, ${JSON.stringify(expect)})`);
+    const faster = await took(23900, 24100, 100), slower = await took(100, 400, 24000);
+    assert.equal(faster.summary, 'It took 24 seconds before and takes less than a second now.');
+    assert.deepEqual([await flag(faster, 'change'), await flag(faster, 'same')], ['planned', 'same']);
+    assert.equal(slower.summary, 'It took less than a second before and takes 24 seconds now.');
+    assert.deepEqual([await flag(slower, 'change'), await flag(slower, 'same')], ['planned', 'unexpected']);
+    // One slow start, twice as long, and a few more milliseconds.
+    for (const ms of [[24000, 100, 100], [100, 24000, 24000], [5000, 5000, 10000], [10, 10, 900]]) assert.equal((await took(...ms)).summary, '');
+    assert.equal((await compare(...[1, 1, 30000].map(ms => ({ kind: 'page', status: 200, text: 'a', ms })))).differs, false);
+});
+
 test('a difference past the part that is kept is still a difference', async () => {
     assert.match((await compare({ text: 'a', whole: '1' }, { text: 'a', whole: '1' }, { text: 'a', whole: '2' })).summary, /different further on/);
     assert.equal((await compare({ text: 'a', whole: '1' }, { text: 'a', whole: '3' }, { text: 'a', whole: '2' })).differs, false);

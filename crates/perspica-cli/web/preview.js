@@ -426,6 +426,8 @@ function complaint(o) {
     return typeof v === 'string' ? v : '';
 }
 
+const howLong = ms => ms < 1000 ? 'less than a second' : ms < 90000 ? `${Math.round(ms / 1000)} second${pl(Math.round(ms / 1000))}` : `${Math.round(ms / 60000)} minutes`;
+
 /** `common` holds changes that are on many pages and shown once, so they don't count here. With `shared`, only they do. */
 async function compareOutputs(before, again, after, common = new Set(), about = '', patch = null, shared = false) {
     // What didn't work the second time doesn't tell what's different every time.
@@ -535,8 +537,13 @@ async function compareOutputs(before, again, after, common = new Set(), about = 
     // Words can go to where they can't be read from, like a frame of another site, and still be seen.
     if (pic && !pic.boxes.length && !moves && edits.length && !before.stuck && !after.stuck && !after.error && !before.error) say.push('It looks the same in the picture.');
     lines = [...heads.flatMap(([k, was, is]) => [...was == null ? [] : [['-', `${k}: ${was}`]], ...is == null ? [] : [['+', `${k}: ${is}`]]]), ...lines];
-    const differs = say.length > 0 || fresh.length > 0;
-    return { lines, pic, differs, turned, error: after.kind === 'page' && fresh[0], broken: !!after.error || !!crash || (after.kind !== 'page' && fresh.length > 0) || (web && after.status >= 500 && !(before.status >= 500)), varies: runs.noisy || unsteady, unsteady, moves: !!moves, summary: say.map(t => t[0].toUpperCase() + t.slice(1)).join(' ').replace(/([.!?…])<\/code>\./g, '$1</code>') };
+    // A page waits for what it needs, so only a command or an answer says how long the code takes.
+    const timed = after.kind !== 'page' && ![before, again, after].some(o => o.error || o.stuck), far = (a, b) => a > 5 * b + 3000;
+    const slower = timed && far(after.ms, Math.max(before.ms, again.ms)), faster = timed && far(Math.min(before.ms, again.ms), after.ms);
+    if (slower || faster) say.push(`It took ${howLong(Math[slower ? 'max' : 'min'](before.ms, again.ms))} before and takes ${howLong(after.ms)} now.`);
+    // Being faster by that much is news, and nothing to be asked about unless it was the point.
+    const differs = say.length > (faster ? 1 : 0) || fresh.length > 0;
+    return { lines, pic, differs, faster, turned, error: after.kind === 'page' && fresh[0], broken: !!after.error || !!crash || (after.kind !== 'page' && fresh.length > 0) || (web && after.status >= 500 && !(before.status >= 500)), varies: runs.noisy || unsteady, unsteady, moves: !!moves, summary: say.map(t => t[0].toUpperCase() + t.slice(1)).join(' ').replace(/([.!?…])<\/code>\./g, '$1</code>') };
 }
 
 /** Changes that are on several pages, like a version in the footer. */
@@ -551,7 +558,7 @@ function flagOf(cmp, expect) {
     if (cmp.failed) return 'failed';
     // A new error on a page that was meant to change is shown there, and isn't the headline.
     if (cmp.broken || (cmp.error && expect !== 'change')) return 'broke';
-    if (!cmp.differs) return expect === 'change' ? 'missing' : 'same';
+    if (!cmp.differs) return expect !== 'change' ? 'same' : cmp.faster ? 'planned' : 'missing';
     return expect === 'same' ? 'unexpected' : expect === 'change' ? 'planned' : 'differs';
 }
 
