@@ -21,7 +21,7 @@ This doesn't measure how many calls perspica missed, or the accuracy of the othe
 | Path | Contents |
 |---|---|
 | `crates/perspica-core/src` | Parsing, matching, classification, cross-file passes and language support |
-| `crates/perspica-cli/src` | Git, terminal output, the web server, LLM features and GitHub |
+| `crates/perspica-cli/src` | Git, terminal output, the web server, Preview, LLM features and GitHub |
 | `crates/perspica-cli/web` | The viewer, with no build step |
 | `crates/perspica-cli/prompts` | Learn's prompts, shared with [teach-me](https://github.com/sshah03/teach-me) through `scripts/teach-me-sync.py` |
 | `tests/viewer` | Tests that open the viewer in Chrome |

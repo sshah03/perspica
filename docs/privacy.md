@@ -12,6 +12,8 @@ Terminal reviews run locally. `--pr`, the viewer and the LLM features also use t
 | Analyze or `-s` | See below | Your model |
 | Learn | See below | Your model, and the sites it links to |
 | Find decisions | See below | Your model |
+| Write checks | See below | Claude Code |
+| Running checks, App and API | Nothing from perspica. Your own app and commands may use the network. | |
 | "Post to PR" in the viewer | The draft comment, when the preview opens, so GitHub can format it. The comment itself when you confirm. | GitHub |
 | `--post` | The comment, when you confirm | GitHub |
 
@@ -35,6 +37,12 @@ perspica opens each documentation link in a lesson to make sure it works, and ma
 
 "Find decisions" sends a shortened transcript of the session. It can include your messages, the agent's notes, its commands and their output. It also sends the list of changes, the changed code, and the pull request's description or your commit messages.
 
+### Preview
+
+"Write checks" sends the changed code, the names and places of what changed, and the pull request's description or your commit messages. If you made the change with Claude Code or Codex, it also sends your prompts from those sessions. Claude Code can then read any file in the repository. It can only write in `.perspica/`, and it can't run commands.
+
+`.perspica/preview.json` can quote what you asked for. It's an ordinary file in your repository, so read it before you commit it.
+
 ## Agent sessions
 
 perspica looks for sessions in `~/.claude/projects` and `~/.codex/sessions`, or wherever `CLAUDE_CONFIG_DIR` and `CODEX_HOME` point. It only does this when you're reviewing uncommitted changes, or when one of the commits has your Git name or email. It tells you when it finds prompts to use.
@@ -43,7 +51,7 @@ perspica looks for sessions in `~/.claude/projects` and `~/.codex/sessions`, or 
 
 ## Sharing a review
 
-HTML exports and GitHub comments leave out your sessions and Decisions. The model can see your prompts while it writes an analysis or a lesson, so perspica also removes sentences that quote them or mention what you asked for, and tells you how many it removed. It can miss short quotes and paraphrases. It also only checks against prompts it read in the same run, so don't combine `--no-sessions` with sharing an analysis you made without it. Read the result before you share it.
+HTML exports and GitHub comments leave out your sessions, Decisions and Preview. The model can see your prompts while it writes an analysis or a lesson, so perspica also removes sentences that quote them or mention what you asked for, and tells you how many it removed. It can miss short quotes and paraphrases. It also only checks against prompts it read in the same run, so don't combine `--no-sessions` with sharing an analysis you made without it. Read the result before you share it.
 
 JSON output can include your prompts. If you plan to share it, use `--no-sessions` and leave out `-s` and `-d`.
 
@@ -53,7 +61,9 @@ A posted comment also has data that the preview doesn't show, such as file names
 
 ## Where results are saved
 
-Analyses, lessons and decisions are saved in `.git/perspica/`. If you compare two files outside a repository, they go in your cache directory. Quiz answers and what you've viewed are saved there and in the browser. Claude Code may also keep its own transcript of each request.
+Analyses, lessons, decisions and Preview's results, with pictures of the pages, are saved in `.git/perspica/`. If you compare two files outside a repository, they go in your cache directory. Quiz answers and what you've viewed are saved there and in the browser. Claude Code may also keep its own transcript of each request.
+
+Preview keeps its two copies of your repository in `~/.cache/perspica/preview`, with the ignored files you list under `share`. Pictures you copy for an agent go in `.perspica/pictures`, which Git ignores.
 
 ## The viewer
 

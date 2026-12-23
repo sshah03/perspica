@@ -15,6 +15,8 @@
 
 perspica is a local code review tool for Git. It identifies what changed in the code and follows the calls between changed functions. It can also flag problems a diff doesn't show, such as a caller that wasn't updated when a function gained a required parameter.
 
+If your project is an app, an API or a command, perspica can also run the versions from before and after a change and show you what's different.
+
 It runs in your terminal or browser and doesn't need an LLM or API key.
 
 ## Install
@@ -67,6 +69,20 @@ Mark files or sections as viewed while you read. If you finish a review and the 
   <img alt="A review reopened after new commits, showing only the new edits. Six of the nine files are still marked as viewed." src="docs/images/since-review-light.jpg">
 </picture>
 
+## Seeing what a change does
+
+Preview runs your code from before and after the change and does the same things in both. It compares pages, API answers and what a command prints, and you say which differences you want. You can also use both versions side by side, or send a request to both.
+
+In this change, listmonk starts asking for your current password before it sets a new one. The old version saves a new password without it.
+
+[![Changing a password in listmonk before and after a change. The old version takes a new password without the current one, and the new version asks for it.](docs/media/perspica-preview-demo.gif)](docs/media/perspica-preview-demo.mp4)
+
+<sub>A change in [knadh/listmonk](https://github.com/knadh/listmonk/commit/4215a1c), also [as an MP4](docs/media/perspica-preview-demo.mp4)</sub>
+
+You or a coding agent write down what to compare, in a file in your repository. Running it uses no tokens, and nothing runs before you press a button. [How Preview works](docs/preview.md).
+
+Preview is new in 0.8, and [feedback is welcome](https://github.com/sshah03/perspica/issues).
+
 ## Optional LLM features
 
 These use Claude Code, an Anthropic or OpenAI API key, or a local model through Ollama. See [model setup](docs/llm.md).
@@ -100,6 +116,7 @@ TypeScript and JavaScript (including TSX and JSX), Python, Rust, Go, Java, Kotli
 ## Documentation
 
 - [Command line, shortcuts and file roles](docs/usage.md)
+- [Preview](docs/preview.md)
 - [LLM setup, Learn and Decisions](docs/llm.md)
 - [Pull request comments and the GitHub Action](docs/github.md)
 - [Privacy](docs/privacy.md)
