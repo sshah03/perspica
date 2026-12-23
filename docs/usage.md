@@ -84,6 +84,8 @@ Both contain the full old and new text of every changed file. See [Privacy](priv
 | `/` | Filter files and changes |
 | `l` | Switch between Review and Learn |
 | `d` | Switch to Decisions and back |
+| `x` | Switch between Review and Preview |
+| `r` / `w` | Yes or no to a difference, in Preview |
 | `e` / `q` | Explanation or quiz, in Learn |
 | `?` | All shortcuts |
 
