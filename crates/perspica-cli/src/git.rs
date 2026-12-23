@@ -718,29 +718,52 @@ pub fn only_commit(target: &Target) -> Option<String> {
     }
 }
 
+/// A name found in the repository, with the path, the line's number and what it says.
+type Hit = (String, String, usize, String);
+
 /// Word-matches of any of `names` across the whole repository at the target's
-/// new side. Returns (name, path, line, text). One git process for all names.
-pub fn grep_words(target: &Target, names: &[&str], limit: usize) -> Vec<(String, String, usize, String)> {
+/// new side. One git process for all names.
+pub fn grep_words(target: &Target, names: &[&str], limit: usize) -> Vec<Hit> {
+    // Git tries every name on every line. With thousands of names that takes minutes, and printing
+    // each line to look at here takes a second.
+    grep(target, names, limit, names.len() > 60)
+}
+
+fn grep(target: &Target, names: &[&str], limit: usize, all_lines: bool) -> Vec<Hit> {
     if names.is_empty() {
         return vec![];
     }
-    let mut args: Vec<String> = vec!["grep".into(), "-n".into(), "-w".into(), "-I".into(), "-F".into(), "--no-color".into()];
+    let mut args: Vec<String> = vec!["grep".into(), "-n".into(), "-I".into(), "--no-color".into()];
+    if !all_lines { args.extend(["-w".into(), "-F".into()]); }
     let rev_prefix = match target {
         Target::Staged => { args.push("--cached".into()); None }
         Target::WorkingTree(_) | Target::Branch { .. } => { args.push("--untracked".into()); None }
         Target::Range(_, b) => Some(b.clone()),
     };
-    for n in names {
+    for n in if all_lines { &[""] } else { names } {
         args.push("-e".into());
         args.push(n.to_string());
     }
     if let Some(rev) = &rev_prefix {
         args.push(rev.clone());
     }
-    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let Ok(out) = git_cmd(&arg_refs) else { return vec![] };
-    let mut hits = Vec::new();
-    for line in out.lines() {
+    // The names by the longest word in each, so a line is only checked for the ones it could have.
+    let not_word = |c: char| !c.is_ascii_alphanumeric() && c != '_';
+    let (mut by_word, mut wordless) = (std::collections::HashMap::<&str, Vec<usize>>::new(), vec![]);
+    for (i, n) in names.iter().enumerate() {
+        match n.split(not_word).filter(|w| !w.is_empty()).max_by_key(|w| w.len()) {
+            Some(w) => by_word.entry(w).or_default().push(i),
+            None => wordless.push(i),
+        }
+    }
+    let Ok(mut child) = Command::new("git").args(&args).env("GIT_OPTIONAL_LOCKS", "0").stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else { return vec![] };
+    let mut out = BufReader::new(child.stdout.take().expect("piped above"));
+    let (mut hits, mut raw) = (Vec::new(), Vec::new());
+    loop {
+        raw.clear();
+        if out.read_until(b'\n', &mut raw).unwrap_or(0) == 0 { break; }
+        let line = String::from_utf8_lossy(&raw);
+        let line = line.trim_end_matches(['\n', '\r']);
         let rest = match &rev_prefix {
             Some(rev) => match line.strip_prefix(&format!("{rev}:")) { Some(r) => r, None => continue },
             None => line,
@@ -748,7 +771,10 @@ pub fn grep_words(target: &Target, names: &[&str], limit: usize) -> Vec<(String,
         let mut parts = rest.splitn(3, ':');
         let (Some(path), Some(ln), Some(text)) = (parts.next(), parts.next(), parts.next()) else { continue };
         let Ok(ln) = ln.parse::<usize>() else { continue };
-        for n in names {
+        let mut here: Vec<usize> = text.split(not_word).filter_map(|w| by_word.get(w)).flatten().chain(&wordless).copied().collect();
+        here.sort_unstable();
+        here.dedup();
+        for n in here.into_iter().map(|i| names[i]) {
             if perspica_core::classify::contains_identifier(text, n) {
                 hits.push((n.to_string(), path.to_string(), ln, text.trim().chars().take(160).collect()));
             }
@@ -757,6 +783,9 @@ pub fn grep_words(target: &Target, names: &[&str], limit: usize) -> Vec<(String,
             break;
         }
     }
+    // It may have more to say, and nobody listens anymore.
+    let _ = child.kill();
+    let _ = child.wait();
     hits
 }
 
@@ -886,6 +915,18 @@ fn git_cmd(args: &[&str]) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_same_names_when_it_reads_every_line() {
+        let names = ["grep_words", "Target", "fn", "self", "$x", "not_in_here_".trim_end_matches('_'), "cat_file_batch", "a.b"];
+        for target in [Target::Staged, Target::Range("HEAD".into(), "HEAD".into())] {
+            for limit in [usize::MAX, 40] {
+                let (few, all) = (grep(&target, &names, limit, false), grep(&target, &names, limit, true));
+                assert!(few.len() > 30);
+                assert_eq!(few, all);
+            }
+        }
+    }
 
     #[test]
     fn name_status_z_handles_renames() {
