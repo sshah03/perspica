@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const CHROME = [
+export const CHROME = [
     process.env.CHROME,
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     '/usr/bin/google-chrome',
@@ -38,7 +38,13 @@ export async function openBrowser() {
         }
     });
     let sessionId;
-    const send = (method, params = {}) => new Promise((resolve, reject) => {
+    /** Something that never comes shouldn't keep a test waiting forever, and it says what it was. */
+    const soon = (promise, what) => {
+        let timer;
+        return Promise.race([promise, new Promise((_, no) => { timer = setTimeout(() => no(new Error(`Nothing came back for ${what}`)), 90000); })]).finally(() => clearTimeout(timer));
+    };
+    const send = (method, params = {}) => soon(ask(method, params), `${method} ${(params.expression || '').slice(0, 200)}`);
+    const ask = (method, params) => new Promise((resolve, reject) => {
         waiting.set(++id, { resolve, reject });
         chrome.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + '\0');
     });
@@ -64,7 +70,7 @@ export async function openBrowser() {
         const f = m => { if (m.method === 'Page.loadEventFired') { listeners.delete(f); resolve(); } };
         listeners.add(f);
     });
-    const open = async (method, params) => { const l = loaded(); await send(method, params); await l; await until(`document.querySelector('.section, .section-note')`, 'the diff'); };
+    const open = async (method, params) => { const l = loaded(); await send(method, params); await soon(l, `the page to load after ${method}`); await until(`document.querySelector('.section, .section-note')`, 'the diff'); };
     return {
         errors, run, until,
         goto: url => open('Page.navigate', { url }),
@@ -79,6 +85,11 @@ export async function openBrowser() {
         key: async (key) => {
             await send('Input.dispatchKeyEvent', { type: 'keyDown', key, text: key.length === 1 ? key : undefined });
             await send('Input.dispatchKeyEvent', { type: 'keyUp', key });
+        },
+        /** A real click, on something in the page or in a frame that fills all of the element. */
+        tap: async (selector, dx, dy) => {
+            const [x, y] = await run(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [r.left + (${dx} ?? r.width / 2), r.top + (${dy} ?? r.height / 2)]; })()`);
+            for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
         },
         /** A picture of the page as base64 PNG, for looking at by hand. */
         shot: async () => (await send('Page.captureScreenshot')).data,

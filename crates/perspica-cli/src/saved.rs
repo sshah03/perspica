@@ -84,6 +84,24 @@ pub fn review_key(multi: &MultiFileResult) -> String {
     fnv(parts.iter())
 }
 
+/// A short id for some text.
+pub fn text_id(text: &str) -> String {
+    fnv(std::iter::once(&text.to_string()))
+}
+
+/// The results for this code. Without any, the last ones of this review, and that they're from earlier code.
+pub fn load_preview(key: &str, review: &str) -> Option<(crate::preview::Results, bool)> {
+    if let Some(r) = read("preview", key) { return Some((r, false)); }
+    let last: String = read("lastpreview", review)?;
+    Some((read("preview", &last)?, true))
+}
+
+pub fn save_preview(key: &str, review: &str, r: &crate::preview::Results) {
+    if let Err(e) = write("preview", key, r).and_then(|_| write("lastpreview", review, &key.to_string())) {
+        eprintln!("perspica: couldn't save the preview results ({e}); they will be lost on restart");
+    }
+}
+
 fn fnv<'a>(parts: impl Iterator<Item = &'a String>) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for p in parts {
@@ -102,13 +120,16 @@ fn dir() -> Option<PathBuf> {
         .filter(|s| !s.is_empty());
     match git {
         Some(g) => Some(PathBuf::from(g).join("perspica")),
-        None => {
-            let base = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from)
-                .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
-                .or_else(|| std::env::home_dir().map(|h| h.join(".cache")))?;
-            Some(base.join("perspica"))
-        }
+        None => cache_dir(),
     }
+}
+
+/// The user's own cache folder, for what doesn't go in the repository.
+pub fn cache_dir() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from)
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+        .or_else(|| std::env::home_dir().map(|h| h.join(".cache")))?;
+    Some(base.join("perspica"))
 }
 
 fn path(kind: &str, key: &str) -> Option<PathBuf> {

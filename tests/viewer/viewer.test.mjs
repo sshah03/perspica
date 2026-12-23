@@ -73,6 +73,18 @@ test('opens in reading order and lists the missed call', async () => {
     assert.deepEqual(page.errors, []);
 });
 
+test('the Before merging card folds, and stays folded', async () => {
+    const shown = () => page.run(`!!document.querySelector('.check-card .check-row').offsetParent`);
+    for (const what of ['all', 'breaks']) {
+        const fold = () => page.run(`document.querySelector('[data-check-fold="${what}"]').click()`);
+        assert.equal(await shown(), true);
+        await fold();
+        await page.run('renderOverview()');
+        assert.equal(await shown(), false);
+        await fold();
+    }
+});
+
 test('j and k move between changes', async () => {
     await page.key('j');
     const first = await current();

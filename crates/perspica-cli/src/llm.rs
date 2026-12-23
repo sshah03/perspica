@@ -139,6 +139,8 @@ pub fn claude_models() -> Vec<ModelOption> {
 // Uses the user's existing Claude Code auth (Pro/Max OAuth, API key, etc.)
 // by running `claude -p`, so anyone with Claude Code set up has nothing to configure.
 
+pub const CLAUDE_CODE: &str = "Claude Code";
+
 pub struct ClaudeCodeProvider {
     model: String,
 }
@@ -209,7 +211,7 @@ impl LlmProvider for ClaudeCodeProvider {
     fn supports_tools(&self) -> bool { true }
 
     fn name(&self) -> &str {
-        "Claude Code"
+        CLAUDE_CODE
     }
     fn model(&self) -> &str { &self.model }
     fn with_model(&self, model: &str) -> Box<dyn LlmProvider> { Box::new(ClaudeCodeProvider { model: model.to_string() }) }
@@ -707,7 +709,7 @@ pub async fn detect_provider(
     None
 }
 
-fn is_logged_out(msg: &str) -> bool {
+pub fn is_logged_out(msg: &str) -> bool {
     let m = msg.to_ascii_lowercase();
     m.contains("not logged in") || m.contains("please run /login") || m.contains("invalid api key")
 }
