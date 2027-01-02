@@ -80,6 +80,18 @@ function anHourLater(lines, first) {
     });
 }
 
+/** Takes lines from a later run of a page, and gives a time that was written during these runs as it was the first time. */
+function asTimed(before, others, first) {
+    const clocks = others.map(o => o.clock).filter(Boolean);
+    if (!before.clock || !clocks.length) return ls => ls;
+    const from = before.clock[0], most = Math.max(...clocks.map(c => (c[0] - from + 1440) % 1440));
+    // Another run may come after the last one that has its time.
+    const during = (h, m) => before.clock.some(c => (h * 60 + +m - (c - 3) + 2880) % 720 <= most + 13);
+    const key = l => l.replace(/(?<![\d:.])(\d{1,2}):([0-5]\d)(:[0-5]\d)?(?![\d:])( ?[ap]\.?m\.?)?/gi, (t, h, m) => during(h, m) ? VARIES : t);
+    const had = new Map(first.map(l => [key(l), l]));
+    return ls => ls.map(l => first.includes(l) || key(l) === l ? l : had.get(key(l)) ?? l);
+}
+
 const UPTIME = /(\w*up_?time\w*"?(?:\s*[:=]\s*|\s)"?)(\d+(?:\.\d+)?)(?![\d.]|\s*%)/gi;
 
 /** An answer from a later run, where an app that ran for 9 seconds then has run for 16 now. Longer than checks take,
@@ -462,7 +474,7 @@ async function compareOutputs(before, again, after, common = new Set(), about = 
     [again, after] = [again, after].map(o => upSince(o, before));
     const seen = [before, again, after], [a, c, b] = withoutTicking(seen);
     // The same lines in another order isn't text that varies.
-    const first = linesOf(a), later = o => anHourLater(linesOf(o), first), more = o => (o.also || []).map(text => later({ ...o, text }));
+    const first = linesOf(a), asFirst = asTimed(before, [again, after], first), later = o => asFirst(anHourLater(linesOf(o), first)), more = o => (o.also || []).map(text => later({ ...o, text }));
     // A difference that isn't there each time the new version runs comes from luck.
     const shown = (lines, noise) => lineDiff(...[first, lines].map(l => settle(l, noise))).filter(l => l[0] !== ' ').length;
     const all = [first, later(c), later(b)];
