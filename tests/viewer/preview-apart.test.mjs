@@ -104,6 +104,12 @@ test('a page keeps its cookies in App when it loads parts of itself, and may do 
     assert.deepEqual((await open('/may', 'Allowed')).map(s => s.done), [true, true]);
 });
 
+test('fills an editor that selects its own text a moment later', async () => {
+    write('.perspica/preview.json', JSON.stringify({ ...plan, checks: [{ title: 'Lines', expect: 'same', page: '/lines', steps: [{ fill: '#line', with: 'new' }, { wait: 'text=It says new.' }] }] }));
+    assert.equal((await run((await behavior()).plan_id)).status, 200);
+    assert.equal((await behavior()).results.checks[0].after.stuck, undefined);
+});
+
 test('a time from just now is known in a picture, and one from long ago is compared', async () => {
     write('.perspica/preview.json', JSON.stringify({ ...plan, checks: [{ title: 'Stamped', expect: 'same', page: '/stamped' }] }));
     assert.equal((await run((await behavior()).plan_id)).status, 200);
