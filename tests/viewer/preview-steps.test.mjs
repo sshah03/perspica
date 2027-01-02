@@ -100,7 +100,7 @@ test('takes steps on a page of plain text, and runs an app that needs shared mem
 test('uses fields, lists, dates and shortcuts like a person, in a run and in App', async () => {
     const says = t => ({ wait: `#said:has-text("${t}.")` });
     write('.perspica/preview.json', JSON.stringify({ ...plan, checks: [{ title: 'Fields', page: '/fields', steps: [
-        { click: 'main >> text=Coffee' }, says('picked main'), { fill: '#seek', with: 'foam' }, says('found foam'), { fill: '#old' }, says('emptied'),
+        { click: 'main >> text=Coffee' }, says('picked main'), { fill: '#seek', with: 'foam' }, says('found foam'), { press: 'ControlOrMeta+a' }, { press: 'x' }, says('found x'), { fill: '#old' }, says('emptied'),
         { fill: '#size', with: 'Large' }, says('size l'), { fill: '#day', with: '2026-12-24' }, says('day 2026-12-24'), { press: 'Control+z' }, says('undone'), { press: 'ArrowDown' }, says('down'),
         { click: '#far' }, says('far 30'), { press: 'Home' }, says('far 10'), { press: 'Right' }, says('far 15'), { press: 'End' }, says('far 50'),
     ] }] }));

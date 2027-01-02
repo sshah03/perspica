@@ -113,6 +113,9 @@
         PageDown: (at, min, max, step) => at - Math.max(step, (max - min) / 10), PageUp: (at, min, max, step) => at + Math.max(step, (max - min) / 10), Home: (at, min) => min, End: (at, min, max) => max,
     };
 
+    /** What's selected in a field is replaced by what is typed. Without that, typing goes on at the end. */
+    const some = e => e.selectionStart < e.selectionEnd, kept = e => some(e) ? e.value.slice(0, e.selectionStart) : e.value, rest = e => some(e) ? e.value.slice(e.selectionEnd) : '';
+
     /** Presses a key, and does what the browser would with it, or `then`. */
     function press(name, then) {
         const e = focused(), k = keyOf(name), { key } = k, how = { ...k, which: k.keyCode, bubbles: true, cancelable: true, composed: true };
@@ -125,17 +128,18 @@
             const next = at >= 0 ? all[at + (k.shiftKey ? -1 : 1)] : k.shiftKey ? all.filter(past).pop() : e === doc.body ? all[0] : all.find(past);
             if (next) { next.focus(); if (next.matches('input')) next.select?.(); } else e.blur();
         }
+        else if (goes && k.shortcut && key === 'a') { if (typed) e.select(); else e.ownerDocument.execCommand('selectAll'); }
         else if (goes && !k.ctrlKey && !k.metaKey && !k.altKey) {
             if (key === 'Enter' && e.matches('input')) e.form?.requestSubmit();
             else if (key === 'Enter' && e.matches('a[href], button') || key === ' ' && e.matches('button, [type="checkbox"], [type="radio"]')) e.click();
             else if (slides[key] && e.matches('[type="range"]')) slide(e, slides[key]);
-            else if (key === 'Enter' && e.matches('textarea')) fill(e, e.value + '\n');
+            else if (key === 'Enter' && e.matches('textarea')) fill(e, kept(e) + '\n' + rest(e));
             else if (e.isContentEditable) {
                 const doc = e.ownerDocument, does = { Enter: k.shiftKey ? 'insertLineBreak' : 'insertParagraph', Backspace: 'delete', Delete: 'forwardDelete' }[key], goes = { ArrowLeft: ['left', 'character'], ArrowRight: ['right', 'character'], ArrowUp: ['backward', 'line'], ArrowDown: ['forward', 'line'] }[key];
                 if (goes) doc.getSelection().modify(k.shiftKey ? 'extend' : 'move', ...goes); else if (does || key.length === 1) doc.execCommand(does || 'insertText', false, does ? null : key);
             }
-            else if (key === 'Backspace' && typed) fill(e, e.value.slice(0, -1));
-            else if (key.length === 1 && typed) fill(e, e.value + key);
+            else if (key === 'Backspace' && typed) fill(e, some(e) ? kept(e) + rest(e) : e.value.slice(0, -1));
+            else if (key.length === 1 && typed) fill(e, kept(e) + key + rest(e));
         }
         make(e, 'KeyboardEvent', 'keyup', how);
     }
