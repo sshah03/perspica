@@ -359,6 +359,26 @@ pub fn copy_now(root: &std::path::Path, dir: &std::path::Path, built: bool) -> R
     Ok(())
 }
 
+/// Where a copy keeps how its own files looked once it was built.
+const BUILT: &str = "refs/perspica/built";
+
+/// Remembers the files in Git that a build wrote to, like a `dist` folder that's committed.
+pub fn keep_built(dir: &std::path::Path) -> Result<(), String> {
+    let at = dir.display().to_string();
+    let now = git_cmd(&["-C", &at, "stash", "create"])?;
+    let now = if now.trim().is_empty() { "HEAD" } else { now.trim() };
+    git_cmd(&["-C", &at, "update-ref", "--no-deref", BUILT, now])?;
+    for (path, _) in submodules(dir, "HEAD")? { keep_built(&dir.join(path))?; }
+    Ok(())
+}
+
+/// Puts them back after `copy_at` or `copy_now`, for a copy that isn't built again.
+pub fn put_built(dir: &std::path::Path) -> Result<(), String> {
+    git_cmd(&["-C", &dir.display().to_string(), "restore", "--source", BUILT, "--worktree", "--", ":/"])?;
+    for (path, _) in submodules(dir, "HEAD")? { put_built(&dir.join(path))?; }
+    Ok(())
+}
+
 /// Makes `to` the same as `from`: a file, a folder, a link, or nothing.
 pub fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     match to.symlink_metadata() {
