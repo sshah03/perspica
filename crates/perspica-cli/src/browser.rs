@@ -130,10 +130,12 @@ const spaced = all => {
     }
     return all;
 };
+/** How far inside a frame's own box its page begins: past the border and the padding. */
+const insetOf = f => { const s = f.ownerDocument.defaultView.getComputedStyle(f); return [f.clientLeft + parseFloat(s.paddingLeft), f.clientTop + parseFloat(s.paddingTop)]; };
 /** Where an element is on the whole page, also when it's in a frame. */
 const placeOf = e => {
     const r = e.getBoundingClientRect(), out = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    for (let w = e.ownerDocument.defaultView; w && w !== window && w.frameElement; w = w.parent) { const f = w.frameElement, b = f.getBoundingClientRect(), by = f.offsetWidth ? b.width / f.offsetWidth : 1; out.x = b.left + (f.clientLeft + out.x) * by; out.y = b.top + (f.clientTop + out.y) * by; }
+    for (let w = e.ownerDocument.defaultView; w && w !== window && w.frameElement; w = w.parent) { const f = w.frameElement, b = f.getBoundingClientRect(), by = f.offsetWidth ? b.width / f.offsetWidth : 1, [left, top] = insetOf(f); out.x = b.left + (left + out.x) * by; out.y = b.top + (top + out.y) * by; }
     return out;
 };
 /** What's on top there, as deep as it goes, with the place inside its own frame. */
@@ -144,7 +146,7 @@ const topAt = (x, y) => {
         e = n;
         const inner = within(e);
         if (!inner) return { on: e, x, y };
-        if (inner.nodeType === 9) { const b = e.getBoundingClientRect(), by = e.offsetWidth ? b.width / e.offsetWidth : 1; x = (x - b.left) / by - e.clientLeft; y = (y - b.top) / by - e.clientTop; }
+        if (inner.nodeType === 9) { const b = e.getBoundingClientRect(), by = e.offsetWidth ? b.width / e.offsetWidth : 1, [left, top] = insetOf(e); x = (x - b.left) / by - left; y = (y - b.top) / by - top; }
         doc = inner;
     }
 };
