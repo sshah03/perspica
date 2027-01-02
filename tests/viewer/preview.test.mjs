@@ -358,6 +358,17 @@ test('what a page picks by chance is left out', async () => {
     assert.match((await compare(page('a', {}, s1), page('b', {}, s2), page('c', says('d', n2), n1))).summary, /Saved order-2027/);
 });
 
+test('something that does not vary any more is a change', async () => {
+    const says = (at, n, also = []) => ({ text: `Teas\n${at}\nBuilt at 10:0${n}`, also: also.map(t => `Teas\n${t}\nBuilt at 10:09`) });
+    const fixed = await compare(says('In /leaf/', 1), says('In /herb/', 2, ['In /']), says('In /', 3, Array(6).fill('In /')));
+    assert.equal(fixed.summary, 'In / is there every time now. That varied before.');
+    assert.equal(fixed.differs, true);
+    assert.deepEqual(fixed.lines.filter(l => l[0] !== ' '), [['-', 'In /leaf/'], ['+', 'In /']]);
+    // A few tries aren't enough to tell, and neither is a line that still varies.
+    assert.equal((await compare(says('In /leaf/', 1), says('In /herb/', 2, ['In /']), says('In /', 3, ['In /', 'In /']))).differs, false);
+    assert.equal((await compare(says('In /leaf/', 1), says('In /herb/', 2, ['In /']), says('In /', 3, ['In /', 'In /', 'In /', 'In /', 'In /herb/']))).differs, false);
+});
+
 test('a command that crashes is said to', async () => {
     const ends = status => ({ text: status === 139 ? '' : 'a', status });
     const fixed = await compare(ends(139), ends(139), { text: 'too deep', status: 5 }), broke = await compare(ends(0), ends(0), ends(139));
