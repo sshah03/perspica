@@ -271,6 +271,12 @@ test('what changes by itself while a page is watched is left out', async () => {
     const runs = last => compare(page('Served 21 times, 10:41:06\nTitle Menu', 'Served 25 times, 10:41:07\nTitle Menu'), page('Served 21 times, 10:43:11\nTitle Menu', 'Served 25 times, 10:43:12\nTitle Menu'), page('Served 20 times, 10:45:20\nTitle Menu', last));
     assert.equal((await runs('Served 24 times, 10:45:21\nTitle Menu')).differs, false);
     assert.equal((await runs('Served 24 times, 10:45:21\nTitle Shop')).summary, 'Title Menu is now Title Shop.');
+    // Nothing in this line stays, and the old version was at the same point twice.
+    const bar = (say, ...at) => page(...at.map(n => `Terminal\n${'|/-\\'[n % 4]} ${n}% ${'#'.repeat(n)} ${say}\nStop`));
+    assert.equal((await compare(bar('', 22, 45), bar('', 23, 45), bar('', 20, 42))).differs, false);
+    assert.equal((await compare(bar('Copying', 22, 45), bar('Copying', 23, 45), bar('Copying', 20, 42))).differs, false);
+    assert.equal((await compare(bar('Copying', 22, 45), bar('Copying', 23, 45), bar('Failed', 20, 42))).differs, true);
+    assert.equal((await compare(bar('', 22, 45), bar('', 23, 45), bar('', 20, 20))).differs, true);
     // Only the new version's words change by themselves here.
     const quiet = { kind: 'page', status: 200, text: 'Ready' };
     assert.equal((await compare(quiet, quiet, page('Loading 1', 'Loading 2'))).differs, true);
@@ -278,6 +284,13 @@ test('what changes by itself while a page is watched is left out', async () => {
     const clock = t => ({ kind: 'page', status: 200, text: `${t}\n18:00:00` });
     assert.equal((await compare(clock('19:42:23.588211'), clock('19:43:01.247928'), clock('19:43:44.775006'))).differs, false);
     assert.equal((await compare(clock('19:42:23'), clock('19:43:01'), { ...clock('19:43:44'), text: '19:43:44\n17:00:00' })).summary, 'No longer on the page: 18:00:00.');
+});
+
+test('says so when an answer is empty, or only one value', async () => {
+    const said = async (a, b) => { const o = v => ({ kind: 'json', status: 200, text: JSON.stringify(v), headers: { 'content-type': 'application/json' } }); return (await compare(o(a), o(a), o(b))).summary; };
+    assert.equal(await said({ user: 'kim' }, {}), 'The answer is empty now. user is gone.');
+    assert.equal(await said([], { cups: 3 }), 'The answer was empty before. cups (3) is new.');
+    assert.equal(await said(true, false), 'The answer was true, now false.');
 });
 
 test('more runs tell a measured number from one that is different', async () => {
@@ -304,6 +317,9 @@ test('what a page picks by chance is left out', async () => {
     const real = await compare(page('a'), page('b'), page('c', says('d', 'Black tea'), 'Black tea'));
     assert.match(real.summary, /Black tea/);
     assert.doesNotMatch(real.summary, /review and run|Get started/);
+    // Two tips that begin alike aren't one line with a part that varies.
+    const tips = { b: 'You can confirm your changes with Enter', c: 'You can manage your palette with a shortcut' };
+    assert.equal((await compare(page('a', {}, 'Hold Shift to nudge'), page('b', {}, 'Drag a file to import it'), page('c', says('d', tips.b), tips.c))).differs, false);
     const saved = (name, ...at) => at.map(t => `Saved ${name}-2027-01-01-${t}.png`), [s1, s2] = saved('diagram', 204501, 204507), [n1, n2] = saved('order', 204512, 204518);
     assert.match((await compare(page('a', {}, s1), page('b', {}, s2), page('c', says('d', n2), n1))).summary, /Saved order-2027/);
 });
