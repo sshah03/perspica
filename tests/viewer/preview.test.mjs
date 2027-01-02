@@ -293,6 +293,21 @@ test('more runs tell a measured number from one that is different', async () => 
     assert.match((await compare(a, b, { text: steady(954) + line(29.3, 1.9), ...also(steady(954) + line(28.7, 1.8)) })).summary, /954/);
 });
 
+test('what a page picks by chance is left out', async () => {
+    const ads = { a: ['Draw with friends today', 'Try now'], b: ['Replace every other tool', 'Try now'], c: ['Read, review and run it', 'Get started'], d: ['Lay it out your way', 'Try now'] };
+    const page = (ad, more = {}, tea = 'Green tea') => ({ kind: 'page', problems: [], text: [...ads[ad], 'Menu', tea].join('\n'), ...more }), says = (ad, tea = 'Green tea') => ({ also: [page(ad, {}, tea).text] });
+    assert.equal((await compare(page('a'), page('b'), page('c'))).differs, true);
+    assert.equal((await compare(page('a'), page('b'), page('c', says('d')))).differs, false);
+    assert.equal((await compare(page('a'), page('b', says('c')), page('c', says('c')))).differs, false);
+    // The old version picked the same one twice, and another one the third time.
+    assert.equal((await compare(page('a'), page('a', says('b')), page('c', says('d')))).differs, false);
+    const real = await compare(page('a'), page('b'), page('c', says('d', 'Black tea'), 'Black tea'));
+    assert.match(real.summary, /Black tea/);
+    assert.doesNotMatch(real.summary, /review and run|Get started/);
+    const saved = (name, ...at) => at.map(t => `Saved ${name}-2027-01-01-${t}.png`), [s1, s2] = saved('diagram', 204501, 204507), [n1, n2] = saved('order', 204512, 204518);
+    assert.match((await compare(page('a', {}, s1), page('b', {}, s2), page('c', says('d', n2), n1))).summary, /Saved order-2027/);
+});
+
 test('a command that crashes is said to', async () => {
     const ends = status => ({ text: status === 139 ? '' : 'a', status });
     const fixed = await compare(ends(139), ends(139), { text: 'too deep', status: 5 }), broke = await compare(ends(0), ends(0), ends(139));
