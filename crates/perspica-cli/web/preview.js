@@ -93,7 +93,9 @@ function upSince(o, first) {
 
 // How long something took, and the name of a commit, a token or another sum. When one of these isn't the same twice, the
 // next one isn't either, whichever part of it happened to match.
-const PASSING = [l => l.replace(/\b\d+(\.\d+)?(?= ?(ms|\u00b5s|s|secs?|seconds?)\b)/g, VARIES), l => l.replace(/\b(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,64}\b|(?<![\w.-])(?=[\w.-]*\d)(?=[\w.-]*[a-z])[\w.-]{16,}(?![\w.-])/gi, VARIES)];
+const PASSING = [l => l.replace(/\b\d+(\.\d+)?(?= ?(ms|\u00b5s|s|secs?|seconds?)\b)/g, VARIES), l => l.replace(/\b(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{7,64}\b|(?<![\w.-])(?=[\w.-]*\d)(?=[\w.-]*[a-z])[\w.-]{16,}(?![\w.-])/gi, VARIES),
+    // A line that's only a clock.
+    l => l.replace(/^\W*\d{1,2}:\d\d:\d\d([.,]\d+)?( ?[ap]\.?m\.?)?\W*$/i, VARIES)];
 
 /** What differs between two runs of the same code: each such line's fixed start and end, or how it reads without
     what passes. */
@@ -441,9 +443,22 @@ async function compareOutputs(before, again, after, common = new Set(), about = 
     if (json) try { const vs = oneOrder([before, again, after].map(o => JSON.parse(o.text))); [before, again, after] = [before, again, after].map((o, i) => ({ ...o, text: JSON.stringify(vs[i]) })); } catch { /* it was cut off */ }
     [again, after] = [again, after].map(o => upSince(o, before));
     // The same lines in another order isn't text that varies.
-    const first = linesOf(before), all = [first, ...[again, after].map(o => anHourLater(linesOf(o), first))];
+    const first = linesOf(before), later = o => anHourLater(linesOf(o), first), more = o => (o.also || []).map(text => later({ ...o, text }));
+    // A difference that isn't there each time the new version runs comes from luck.
+    const shown = (lines, noise) => lineDiff(...[first, lines].map(l => settle(l, noise))).filter(l => l[0] !== ' ').length;
+    const all = [first, later(again), later(after)];
+    // What changed while the old version was only being watched, both times, goes on by itself.
+    const byItself = ([a, b]) => a.filter(n => b.some(m => n.of ? n.of === m.of && n.as === m.as : n[0] === m[0] && n[1] === m[1]));
+    const ticking = byItself([before, again].map(o => o.earlier ? noiseOf(linesOf({ ...o, text: o.earlier }), linesOf(o)) : []));
     const settled = runs => {
-        const shuffled = [...runs[0]].sort().join('\n') === [...runs[1]].sort().join('\n'), noise = shuffled ? [] : noiseOf(runs[0], runs[1]);
+        const shuffled = [...runs[0]].sort().join('\n') === [...runs[1]].sort().join('\n'), noise = [...ticking, ...shuffled ? [] : noiseOf(runs[0], runs[1])];
+        // With more runs to go by, what leaves the most out comes first.
+        if (again.also?.length) {
+            noise.push(...more(again).flatMap(l => noiseOf(runs[0], l)));
+            const fixed = n => n.of ? 1e9 : n[0].length + n[1].length;
+            noise.sort((a, b) => fixed(a) - fixed(b));
+            runs = [runs[0], runs[1], [runs[2], ...more(after)].reduce((best, l) => shown(l, noise) < shown(best, noise) ? l : best)];
+        }
         return Object.assign(runs.map(l => settle(l, noise)), { noisy: noise.length > 0 });
     };
     const same = ([a, b]) => a.join('\n') === b.join('\n');
@@ -465,7 +480,7 @@ async function compareOutputs(before, again, after, common = new Set(), about = 
     const fresh = after.problems.filter(p => p !== after.stuck && !before.problems.includes(p) && !again.problems.includes(p));
     // A command can end with 127 too, so the number alone doesn't tell.
     const web = [before, after].some(o => o.kind === 'page' || Object.keys(o.headers || {}).length);
-    const say = [], code = (s, most = 60) => `<code>${esc(truncate(s, most))}</code>`;
+    const say = [], code = (s, most = 60) => `<code>${esc(truncate(s.replaceAll(VARIES, '…'), most))}</code>`;
     // Nothing to compare when neither version got through it. 126 and 127 are the shell not finding the command.
     const stopped = o => o.error || o.stuck || (!web && o.status >= 126 && o.status <= 127 && (plain(o.text).trim() || `It ended with ${o.status}.`));
     const died = o => !web && CRASHES[o.status];
@@ -501,7 +516,7 @@ async function compareOutputs(before, again, after, common = new Set(), about = 
     } else if (edits.length && !crash && !(web && before.status !== after.status)) {
         const where = after.kind === 'page' ? 'on the page' : 'in the output';
         // What varies anyway says nothing about the change.
-        const { swaps, gone, come } = changedLines(lines.filter(l => l[0] === ' ' || l[1].trim() !== VARIES)), named = after.kind === 'page' ? namedValues(before, again, after) : [], line = l => code(l.replace(/\s+/g, ' ').trim().replace(/,$/, ''));
+        const { swaps, gone, come } = changedLines(lines.filter(l => l[0] === ' ' || l[1].trim() !== VARIES)), named = after.kind === 'page' ? namedValues(before, again, after).filter(([, v]) => was.some(l => l.includes(v))) : [], line = l => code(l.replace(/\s+/g, ' ').trim().replace(/,$/, ''));
         if (named.length) {
             // The ones the check talks about come first, and not a total they add up to.
             const talk = new Set(about.toLowerCase().match(/\p{L}{4,}/gu)), score = name => (name.toLowerCase().match(/\p{L}{4,}/gu) || []).filter(w => talk.has(w)).length;
@@ -514,6 +529,9 @@ async function compareOutputs(before, again, after, common = new Set(), about = 
             gone.splice(0, gone.length, ...(unsteady ? [] : rest(gone))); come.splice(0, come.length, ...(unsteady ? [] : rest(come)));
         }
         const kinds = new Map(swaps.map(s => [s.join('\n').replace(/\s+/g, ' '), s])), unique = [...kinds.values()];
+        // In output whose numbers vary anyway, what's different in words says more.
+        const numbers = pair => { const [a, b] = pair.map(l => l.replace(/[\d.,+-]+/g, '0')); return a === b; };
+        if (runs.noisy) unique.sort((a, b) => numbers(a) - numbers(b));
         const whole = unique.map(pair => pair.map(l => l.replace(/\s+/g, ' ').trim())), pairs = whole.map(aimed), most = after.kind === 'page' ? 200 : 60;
         // Past some length it's easier to read below.
         if (whole.slice(0, 2).some(p => Math.max(p[0].length, p[1].length) > most) || pairs.slice(0, 2).some(p => Math.max(p[0].length, p[1].length) > 70)) { say.push(`${pairs.length} line${pl(pairs.length)} ${pairs.length === 1 ? 'is' : 'are'} different.`); pairs.length = unique.length = 0; }
@@ -533,7 +551,7 @@ async function compareOutputs(before, again, after, common = new Set(), about = 
     const codes = say.length || edits.length ? [] : codeChanges(before, again, after);
     if (codes.length) { say.push('The words are the same. Their colors or other codes for the terminal are different.'); lines = codes; }
     const fixed = after.error ? [] : before.problems.filter(p => again.problems.includes(p) && !after.problems.includes(p));
-    if (fixed.length) say.unshift(`Before the change, this went wrong: ${plainStuck(fixed[0])}`);
+    if (fixed.length) say.unshift(`Before the change, this went wrong: ${plainStuck(fixed[0].replace(/[\s:]+$/, ''))}`);
     if (after.stuck && !before.stuck) say.unshift(`It couldn't finish the steps: ${plainStuck(after.stuck)}`);
     if (fresh.length && after.kind !== 'page') say.unshift(`New problem: ${code(fresh[0])}${fullStop(fresh[0])}`);
     // What it does decides if it differs, not whether there were words for it.

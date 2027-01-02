@@ -38,6 +38,8 @@ pub struct Seen {
     /// How the window looked after each step but the last.
     pub shots: Vec<String>,
     pub text: String,
+    /// The same a moment before, when it never stops moving.
+    pub earlier: Option<String>,
     /// Errors the page logged, and steps that didn't work.
     pub problems: Vec<String>,
     /// The step that didn't work.
@@ -52,6 +54,13 @@ pub struct Seen {
     pub values: Vec<(String, String)>,
     /// The steps may have saved something.
     pub saved: bool,
+}
+
+/// What a page logged, as words. An object that stands for an error has them in its message.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn logged(arg: &Value) -> String {
+    let message = || arg["preview"]["properties"].as_array()?.iter().find(|p| p["name"] == "message" && p["type"] == "string")?["value"].as_str();
+    arg["value"].as_str().or_else(message).or(arg["description"].as_str()).unwrap_or("…").to_string()
 }
 
 /// What a page sends over a socket only to keep it open, like Socket.IO's "3" and {"type":"ping"}.
@@ -368,8 +377,7 @@ mod pipe {
                     self.errors.push(text.lines().next().unwrap_or_default().to_string());
                 }
                 Some("Runtime.consoleAPICalled") if m["params"]["type"] == "error" => {
-                    let args = m["params"]["args"].as_array().into_iter().flatten()
-                        .map(|a| a["value"].as_str().or(a["description"].as_str()).unwrap_or("…").to_string()).collect::<Vec<_>>();
+                    let args = m["params"]["args"].as_array().into_iter().flatten().map(logged).collect::<Vec<_>>();
                     self.errors.push(args.join(" "));
                 }
                 Some("Network.responseReceived") if m["params"]["type"] == "Document" && m["params"]["frameId"] == self.frame => self.status = m["params"]["response"]["status"].as_i64(),
@@ -576,15 +584,17 @@ mod pipe {
                 false => None,
             };
             if let Some(all) = whole(self) { image = all; }
-            let mut moving = vec![];
+            let words = format!("(() => {{ {FIND} return document.body ? spaced(wordsIn(document)) : ''; }})()");
+            let (mut moving, mut earlier) = (vec![], None);
             if !still {
+                earlier = self.eval(&words)?.as_str().map(String::from);
                 for ms in [250, 400, 550] {
                     self.listen(ms);
                     moving.push(match whole(self) { Some(all) => all, None => self.shot()? });
                 }
                 moving.retain(|m| *m != image);
             }
-            let mut text = self.eval(&format!("(() => {{ {FIND} return document.body ? spaced(wordsIn(document)) : ''; }})()"))?.as_str().unwrap_or_default().to_string();
+            let mut text = self.eval(&words)?.as_str().unwrap_or_default().to_string();
             for s in self.said.drain(..) { text.push_str(&format!("\n(asked or said: {s})")); }
             let ages = serde_json::from_value(self.eval(AGES)?).unwrap_or_default();
             let values = serde_json::from_value(self.eval(VALUES)?).unwrap_or_default();
@@ -592,7 +602,7 @@ mod pipe {
             let mut problems = std::mem::take(&mut self.errors);
             problems.extend(failed.clone());
             let saved = acted && self.sent || look.steps.iter().any(|s| s.command.is_some());
-            Ok(Seen { image, moving, shots, text, problems, failed, failed_at, status, ages, values, saved })
+            Ok(Seen { image, moving, shots, text, earlier, problems, failed, failed_at, status, ages, values, saved })
         }
 
         /// Reads what Chrome has to say for a moment.
@@ -652,6 +662,14 @@ mod pipe {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_error_says_its_message() {
+        let of = |v| super::logged(&v);
+        assert_eq!(of(serde_json::json!({ "type": "string", "value": "No beans" })), "No beans");
+        assert_eq!(of(serde_json::json!({ "type": "object", "description": "Object", "preview": { "properties": [{ "name": "hash", "type": "object", "value": "Object" }, { "name": "message", "type": "string", "value": "No beans" }] } })), "No beans");
+        assert_eq!(of(serde_json::json!({ "type": "object", "description": "Object", "preview": { "properties": [] } })), "Object");
+    }
+
     #[test]
     fn keeping_a_socket_open_saves_nothing() {
         for sent in ["2", "3", "{\"type\":\"ping\"}", "[\"3\",\"4\",\"phoenix\",\"heartbeat\",{}]"] { assert!(super::heartbeat(sent), "{sent}"); }

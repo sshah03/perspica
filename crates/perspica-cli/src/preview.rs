@@ -172,6 +172,12 @@ pub struct Output {
     /// How a page that never stops moving looked right after that.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moving: Vec<String>,
+    /// What such a page said a moment before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier: Option<String>,
+    /// What a quick command printed in a few more runs, when it isn't the same twice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
     /// How a page looked after each step but the last, where the versions differ.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shots: Vec<Option<String>>,
@@ -580,7 +586,7 @@ impl Side {
                 Way::Request { request } => http.send(&self.url(""), request, &session).map(|o| Output { saved: !request.only_reads(), ..o }),
                 Way::Page { page, steps, size } => {
                     let seen = self.visit(page, steps, *size, &session, browser, patience)?;
-                    Ok(Output { kind: "page".into(), status: seen.status, text: seen.text, image: Some(seen.image), moving: seen.moving, shots: seen.shots.into_iter().map(Some).collect(), problems: seen.problems, stuck: seen.failed, stuck_at: seen.failed_at, ages: seen.ages, values: seen.values, saved: seen.saved, ..Default::default() })
+                    Ok(Output { kind: "page".into(), status: seen.status, text: seen.text, earlier: seen.earlier, image: Some(seen.image), moving: seen.moving, shots: seen.shots.into_iter().map(Some).collect(), problems: seen.problems, stuck: seen.failed, stuck_at: seen.failed_at, ages: seen.ages, values: seen.values, saved: seen.saved, ..Default::default() })
                 }
             }
         })();
@@ -609,6 +615,7 @@ impl Side {
             *s = match from.split_once(':').filter(|_| to.starts_with("$PORT")) { Some((host, _)) => s.replace(from, &format!("{host}:{to}")), None => s.replace(from, to) };
         };
         clean(&mut o.text);
+        if let Some(e) = &mut o.earlier { clean(e); }
         o.problems.iter_mut().chain(&mut o.error).chain(&mut o.stuck).chain(o.headers.values_mut()).for_each(clean);
         o
     }
@@ -1272,7 +1279,7 @@ impl Runner {
         // One browser does all of it. What it keeps for one check is never seen by another.
         let mut browser = None;
         let stumbled = std::cell::RefCell::new(vec![]);
-        let mut pass = |dir: &Path, which: &str, earlier: &[Output], longest: &dyn Fn(usize) -> Option<u64>, worked: &dyn Fn(usize) -> bool, olds: &dyn Fn(usize) -> Option<[Output; 2]>| -> Result<Vec<Output>, String> {
+        let mut pass = |dir: &Path, which: &str, earlier: &[Output], longest: &dyn Fn(usize) -> Option<u64>, worked: &dyn Fn(usize) -> bool, olds: &dyn Fn(usize) -> Option<[Output; 2]>, varies: &dyn Fn(usize, &Output) -> bool| -> Result<Vec<Output>, String> {
             let start = || {
                 let up = self.start_one(dir, plan, &http);
                 self.go_on()?;
@@ -1337,18 +1344,27 @@ impl Runner {
                     out.ms = out.ms.min(second.ms);
                     out.saved |= second.saved;
                 }
+                // Two runs don't tell which of its numbers are measured. An app that's up could remember the extra ones.
+                if matches!(c.way, Way::Command { .. }) && plan.start.is_none() && !out.saved && out.ms < 2000 && varies(i, &out) {
+                    for _ in 0..3 {
+                        let more = side.as_ref().expect("started above").check(c, plan, &http, &mut browser, patience);
+                        self.go_on()?;
+                        if more.saved || more.error.is_some() || more.status != out.status { break; }
+                        out.also.push(more.text);
+                    }
+                }
                 saved = out.saved;
                 Ok(out)
             }).collect()
         };
-        let before = pass(&old, "old version", &[], &|_| None, &|_| false, &|_| None)?;
-        let again = pass(&old, "old version again", &before, &|_| None, &|_| false, &|_| None)?;
+        let before = pass(&old, "old version", &[], &|_| None, &|_| false, &|_| None, &|_, _| false)?;
+        let again = pass(&old, "old version again", &before, &|_| None, &|_| false, &|_| None, &|i, o| o.status == before[i].status && o.text != before[i].text)?;
         let after = pass(&new, "new version", &[], &|i| Some(before[i].ms.max(again[i].ms)), &|i| [&before, &again].iter().any(|o| !o[i].went_wrong(&plan.checks[i])),
             &|i| {
                 let (a, b) = (&before[i], &again[i]);
                 let look = if a.same_as(b) { plan.checks[i].expect != Some(Expect::Change) } else { a.image != b.image && (a.moving.is_empty() || b.moving.is_empty()) };
                 look.then(|| [a.clone(), b.clone()])
-            })?;
+            }, &|i, _| !again[i].also.is_empty())?;
         drop(browser);
         let seconds = started.elapsed().as_secs();
         // They stay up to be used by hand. The results are there even if this goes wrong.

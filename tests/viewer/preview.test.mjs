@@ -266,6 +266,33 @@ test('taking far longer is a difference, and far less is what a change can be fo
     assert.equal((await compare(...[1, 1, 30000].map(ms => ({ kind: 'page', status: 200, text: 'a', ms })))).differs, false);
 });
 
+test('what changes by itself while a page is watched is left out', async () => {
+    const page = (earlier, text) => ({ kind: 'page', status: 200, earlier, text });
+    const runs = last => compare(page('Served 21 times, 10:41:06\nTitle Menu', 'Served 25 times, 10:41:07\nTitle Menu'), page('Served 21 times, 10:43:11\nTitle Menu', 'Served 25 times, 10:43:12\nTitle Menu'), page('Served 20 times, 10:45:20\nTitle Menu', last));
+    assert.equal((await runs('Served 24 times, 10:45:21\nTitle Menu')).differs, false);
+    assert.equal((await runs('Served 24 times, 10:45:21\nTitle Shop')).summary, 'Title Menu is now Title Shop.');
+    // Only the new version's words change by themselves here.
+    const quiet = { kind: 'page', status: 200, text: 'Ready' };
+    assert.equal((await compare(quiet, quiet, page('Loading 1', 'Loading 2'))).differs, true);
+    // A line that's only a clock, next to a closing time.
+    const clock = t => ({ kind: 'page', status: 200, text: `${t}\n18:00:00` });
+    assert.equal((await compare(clock('19:42:23.588211'), clock('19:43:01.247928'), clock('19:43:44.775006'))).differs, false);
+    assert.equal((await compare(clock('19:42:23'), clock('19:43:01'), { ...clock('19:43:44'), text: '19:43:44\n17:00:00' })).summary, 'No longer on the page: 18:00:00.');
+});
+
+test('more runs tell a measured number from one that is different', async () => {
+    const line = (ms, times, passed = 3) => `sleep 0.02: ${ms} ms (${times}x slower), ${passed} of 10 passed`, also = (...l) => ({ also: l });
+    const old = { text: line(29.1, 1.7) }, twice = { text: line(28.4, 1.7), ...also(line(30.2, 1.8), line(27.9, 1.6)) };
+    assert.equal((await compare(old, { text: line(28.4, 1.7) }, { text: line(29.3, 1.9) })).differs, true);
+    assert.equal((await compare(old, twice, { text: line(29.3, 1.9) })).differs, false);
+    assert.equal((await compare(old, twice, { text: line(29.3, 1.9, 2), ...also(line(28.8, 1.7, 2)) })).differs, true);
+    // It was there once, and not when the new version ran again.
+    const steady = m => `Memory ${m} KiB\n`;
+    const a = { text: steady(960) + line(29.1, 1.7) }, b = { text: steady(960) + line(28.4, 1.7), ...also(steady(960) + line(30.2, 1.8)) };
+    assert.equal((await compare(a, b, { text: steady(954) + line(29.3, 1.9), ...also(steady(960) + line(28.7, 1.8)) })).differs, false);
+    assert.match((await compare(a, b, { text: steady(954) + line(29.3, 1.9), ...also(steady(954) + line(28.7, 1.8)) })).summary, /954/);
+});
+
 test('a command that crashes is said to', async () => {
     const ends = status => ({ text: status === 139 ? '' : 'a', status });
     const fixed = await compare(ends(139), ends(139), { text: 'too deep', status: 5 }), broke = await compare(ends(0), ends(0), ends(139));
