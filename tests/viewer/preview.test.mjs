@@ -266,6 +266,16 @@ test('taking far longer is a difference, and far less is what a change can be fo
     assert.equal((await compare(...[1, 1, 30000].map(ms => ({ kind: 'page', status: 200, text: 'a', ms })))).differs, false);
 });
 
+test('a command that crashes is said to', async () => {
+    const ends = status => ({ text: status === 139 ? '' : 'a', status });
+    const fixed = await compare(ends(139), ends(139), { text: 'too deep', status: 5 }), broke = await compare(ends(0), ends(0), ends(139));
+    assert.equal(fixed.summary, 'It crashed with a segmentation fault before, and ends with 5 now. New in the output: too deep.');
+    assert.equal(fixed.broken, false);
+    assert.match(broke.summary, /^It crashed with a segmentation fault\./);
+    assert.equal(broke.broken, true);
+    assert.equal((await compare(ends(139), ends(139), ends(139))).failed, 'It crashed with a segmentation fault.');
+});
+
 test('a difference past the part that is kept is still a difference', async () => {
     assert.match((await compare({ text: 'a', whole: '1' }, { text: 'a', whole: '1' }, { text: 'a', whole: '2' })).summary, /different further on/);
     assert.equal((await compare({ text: 'a', whole: '1' }, { text: 'a', whole: '3' }, { text: 'a', whole: '2' })).differs, false);

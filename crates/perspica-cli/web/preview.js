@@ -426,6 +426,8 @@ function complaint(o) {
     return typeof v === 'string' ? v : '';
 }
 
+/** What the numbers mean that a command ends with when it crashed. */
+const CRASHES = { 132: 'an illegal instruction', 133: 'a trap', 134: 'an abort', 135: 'a bus error', 136: 'an arithmetic error', 138: 'a bus error', 139: 'a segmentation fault' };
 const howLong = ms => ms < 1000 ? 'less than a second' : ms < 90000 ? `${Math.round(ms / 1000)} second${pl(Math.round(ms / 1000))}` : `${Math.round(ms / 60000)} minutes`;
 
 /** `common` holds changes that are on many pages and shown once, so they don't count here. With `shared`, only they do. */
@@ -466,13 +468,15 @@ async function compareOutputs(before, again, after, common = new Set(), about = 
     const say = [], code = (s, most = 60) => `<code>${esc(truncate(s, most))}</code>`;
     // Nothing to compare when neither version got through it. 126 and 127 are the shell not finding the command.
     const stopped = o => o.error || o.stuck || (!web && o.status >= 126 && o.status <= 127 && (plain(o.text).trim() || `It ended with ${o.status}.`));
-    const crashed = o => !web && o.status > 0 && /^Traceback \(most recent call last\)|^\s+at .+:\d+:\d+\)?$|panicked at |^Exception in thread/m.test(o.text) && plain(o.text).trim();
-    const failed = (stopped(before) && stopped(again) && stopped(after)) || (crashed(before) && crashed(after));
+    const died = o => !web && CRASHES[o.status];
+    const crashed = o => died(o) || !web && o.status > 0 && /^Traceback \(most recent call last\)|^\s+at .+:\d+:\d+\)?$|panicked at |^Exception in thread/m.test(o.text) && plain(o.text).trim();
+    const failed = (stopped(before) && stopped(again) && stopped(after)) || (crashed(before) && (died(after) ? `It crashed with ${died(after)}.` : crashed(after)));
     if (failed) return { lines: [], pic: null, differs: false, failed, broken: false, varies: false, unsteady: false, summary: 'It didn\'t get through in either version, so it says nothing about the change.' };
     if (after.error && !before.error) say.push(`It doesn't work any more. ${esc(truncate(after.error.split('\n')[0], 160))}`);
     else if (before.error && !after.error) say.push('It works now. It didn\'t before.');
     const crash = !crashed(before) && !crashed(again) && crashed(after);
-    if (crash) say.push(`It crashed. ${code(gist(crash), 160)}`);
+    if (crash) say.push(died(after) ? `It crashed with ${crash}.` : `It crashed. ${code(gist(crash), 160)}`);
+    else if (died(before) && !after.error) say.push(`It crashed with ${died(before)} before, and ends with ${after.status} now.`);
     else if (before.status !== after.status && !before.error && !after.error) say.push(`${web ? 'Answered' : 'Ended with'} ${before.status}, now ${after.status}.`);
     // An answer and a refusal have nothing in common to compare.
     const refused = web && after.kind !== 'page' && !before.error && !after.error && (before.status >= 400) !== (after.status >= 400), turned = refused || !!crash;
