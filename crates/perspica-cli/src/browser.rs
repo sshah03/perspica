@@ -497,6 +497,8 @@ mod pipe {
                 }
                 let text = s.with.as_deref().unwrap_or_default();
                 let done = self.eval(&format!("(() => {{ {FIND} {HANDS} const e = fieldOf(find({})); e.focus(); if (put(e, {})) return true; if (e.select) e.select(); else e.ownerDocument.getSelection().selectAllChildren(e); }})()", json!(sel), json!(text)))? == true;
+                // An editor hears a moment later that everything in its field is selected, and selects its own text then.
+                if !done { self.eval("new Promise(r => setTimeout(r, 60))")?; }
                 // The last letter is typed, since some pages only look at a field when a key goes up.
                 match text.chars().next_back() {
                     _ if done => {}
