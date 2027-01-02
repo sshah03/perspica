@@ -1469,6 +1469,9 @@ fn share(root: &Path, dir: &Path, path: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    /// Stopping a run stops every command, also one that another test waits for. So these take turns.
+    static TURN: Mutex<()> = Mutex::new(());
+
     #[test]
     fn how_it_starts_is_kept_beside_the_checks() {
         let dir = std::env::temp_dir().join(format!("perspica-start-{}", std::process::id()));
@@ -1493,6 +1496,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_command_leaves_nothing_running() {
+        let _turn = held(&TURN);
         let data = std::env::temp_dir().join(format!("perspica-left-{}", std::process::id()));
         std::fs::create_dir_all(&data).unwrap();
         let place = || Place { dir: data.clone(), port: 1, data: data.clone(), more: [2, 3] };
@@ -1517,6 +1521,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn what_runs_beside_an_app_gets_time_to_end() {
+        let _turn = held(&TURN);
         let dir = std::env::temp_dir();
         let note = dir.join(format!("perspica-ending-{}", std::process::id()));
         let place = Place { dir: dir.clone(), port: 9, data: dir, more: [0, 0] };
@@ -1542,6 +1547,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_server_that_is_no_web_app_is_enough_for_commands() {
+        let _turn = held(&TURN);
         let rt = tokio::runtime::Runtime::new().unwrap();
         let _in = rt.enter();
         let http = Http::new(rt.handle().clone()).unwrap();
@@ -1579,6 +1585,7 @@ mod tests {
     /// Someone who can't sign in is tried twice, and the other checks don't wait for it again.
     #[test]
     fn gives_up_on_a_sign_in_that_keeps_failing() {
+        let _turn = held(&TURN);
         let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = door.local_addr().unwrap().port();
         let tries = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -1624,6 +1631,7 @@ mod tests {
 
     #[test]
     fn a_stop_is_only_for_what_ran_when_it_was_pressed() {
+        let _turn = held(&TURN);
         let r = Runner::default();
         assert!(r.begin(r.stops()));
         std::thread::scope(|s| {
