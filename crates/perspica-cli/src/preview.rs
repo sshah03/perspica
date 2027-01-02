@@ -1347,7 +1347,7 @@ impl Runner {
                         let why = out.error.or(out.stuck).unwrap_or_else(|| tail(&out.text));
                         out = Output { first_try: Some(why), ..second };
                     } else { out.saved |= second.saved; }
-                } else if let Some(were) = olds(i).filter(|were| really < 6 && !were.iter().any(|was| out.same_as(was))) {
+                } else if let Some(were) = olds(i).filter(|were| really < 6 && !were.iter().any(|was| out.same_as(was)) && (out.kind == "page" || out.kind == "image" || were[0].same_as(&were[1]) || moved(were, &out))) {
                     // This isn't what the old version gave. Some apps do something else now and then, and some never
                     // draw the same thing twice, so it's looked at once more, until a few of them turned out to be real.
                     if out.saved {
@@ -1363,10 +1363,11 @@ impl Runner {
                         if !second.went_wrong(c) {
                             unsure.borrow_mut().insert(i);
                             out.image_again = second.image;
-                            if out.kind != "json" { out.also.push(second.text); }
+                            if out.kind != "json" { out.also.push(second.text); } else { out.text = with_luck(&were, &out.text, &second.text); }
                             // The old version never gives the same, and the new one just did. That can be luck too.
                             for _ in 0..2 {
-                                if out.kind != "page" || were[0].text == were[1].text || !always_new(&were, &out) { break; }
+                                let open = match out.kind.as_str() { "page" => always_new(&were, &out), "text" | "json" => moved(&were, &out), _ => false };
+                                if were[0].text == were[1].text || !open { break; }
                                 if out.saved {
                                     drop(side.take());
                                     side = Some(start()?);
@@ -1376,7 +1377,7 @@ impl Runner {
                                 out.saved |= more.saved;
                                 if more.went_wrong(c) { break; }
                                 out.image_again = more.image;
-                                out.also.push(more.text);
+                                if out.kind != "json" { out.also.push(more.text); } else { out.text = with_luck(&were, &out.text, &more.text); }
                             }
                         }
                         really += 1;
@@ -1410,7 +1411,7 @@ impl Runner {
         let mut after = pass(&new, "new version", &[], &|i| Some(before[i].ms.max(again[i].ms)), &|i| [&before, &again].iter().any(|o| !o[i].went_wrong(&plan.checks[i])),
             &|i| {
                 let (a, b) = (&before[i], &again[i]);
-                let look = if a.same_as(b) { plan.checks[i].expect != Some(Expect::Change) } else { a.image != b.image && (a.moving.is_empty() || b.moving.is_empty()) };
+                let look = if a.same_as(b) || a.kind == "text" || a.kind == "json" { plan.checks[i].expect != Some(Expect::Change) } else { a.image != b.image && (a.moving.is_empty() || b.moving.is_empty()) };
                 look.then(|| [a.clone(), b.clone()])
             }, &|i, _| !again[i].also.is_empty(), &|_| None)?;
         // A clock can say the same twice, and so can a page that picks something by chance. When the new version
@@ -1427,6 +1428,8 @@ impl Runner {
                 // The one that differs more says more, and its picture is the one to go by.
                 let words = |o: &Output| o.text.replace(|c: char| c.is_ascii_digit(), "");
                 let alike = before[i].same_as(&again[i]);
+                // What was the same twice and isn't now comes from luck, one value at a time.
+                if let Some(text) = (!alike && o.kind == "json").then(|| other_values(&before[i].text, &again[i].text, &o.text)).flatten() { again[i].text = text; continue; }
                 let other = if alike || (words(&before[i]) == words(&again[i]) && words(&before[i]) != words(&o)) { std::mem::replace(&mut again[i], o) } else { o };
                 if !alike && other.kind != "json" {
                     again[i].also.push(other.text);
@@ -1484,6 +1487,58 @@ fn always_new(were: &[Output], out: &Output) -> bool {
     let lines = |t: &str| t.lines().map(|l| l.replace(|c: char| c.is_ascii_digit(), "")).collect::<std::collections::HashSet<_>>();
     let (old, more) = (were.iter().map(|o| lines(&o.text)).collect::<Vec<_>>(), out.also.iter().map(|t| lines(t)).collect::<Vec<_>>());
     lines(&out.text).iter().any(|l| !old.iter().any(|o| o.contains(l)) && more.iter().all(|m| m.contains(l)))
+}
+
+/// Goes through answers in JSON that have the same fields, and changes the first one's values.
+fn each_value(v: &mut serde_json::Value, others: &[&serde_json::Value], f: &dyn Fn(&mut serde_json::Value, &[&serde_json::Value])) -> Option<()> {
+    use serde_json::Value::{Array, Object};
+    match v {
+        Object(m) => {
+            let others = others.iter().map(|o| o.as_object().filter(|o| o.len() == m.len())).collect::<Option<Vec<_>>>()?;
+            for (k, v) in m.iter_mut() { each_value(v, &others.iter().map(|o| o.get(k)).collect::<Option<Vec<_>>>()?, f)?; }
+        }
+        Array(l) => {
+            let others = others.iter().map(|o| o.as_array().filter(|o| o.len() == l.len())).collect::<Option<Vec<_>>>()?;
+            for (i, v) in l.iter_mut().enumerate() { each_value(v, &others.iter().map(|o| &o[i]).collect::<Vec<_>>(), f)?; }
+        }
+        _ => f(v, others),
+    }
+    Some(())
+}
+
+fn read_all<const N: usize>(all: [&str; N]) -> Option<[serde_json::Value; N]> {
+    all.iter().map(|t| serde_json::from_str(t).ok()).collect::<Option<Vec<_>>>()?.try_into().ok()
+}
+
+/// The new version's answer. A value that was the same twice in the old version, and that the new one gave as well in
+/// another run, is the one to compare with.
+fn with_luck(were: &[Output], out: &str, more: &str) -> String {
+    let settled = || {
+        let [mut now, a, b, more] = read_all([out, &were.first()?.text, &were.last()?.text, more])?;
+        each_value(&mut now, &[&a, &b, &more], &|v, o| if o[0] == o[1] && o[0] == o[2] { *v = o[0].clone(); })?;
+        Some(now.to_string())
+    };
+    settled().unwrap_or_else(|| out.to_string())
+}
+
+/// The second answer of the old version, with what a third one has where the first two were the same.
+fn other_values(before: &str, again: &str, third: &str) -> Option<String> {
+    let [mut again, before, third] = read_all([again, before, third])?;
+    each_value(&mut again, &[&before, &third], &|v, o| if v == o[0] { *v = o[1].clone(); })?;
+    Some(again.to_string())
+}
+
+/// Whether every run of the new version has another word where the old one had the same word twice, in output that
+/// varies. The size of a file with a random name in it can be one that twice, and then another.
+fn moved(were: &[Output], out: &Output) -> bool {
+    let laid_out = |t: &str| if out.kind == "json" { serde_json::from_str::<serde_json::Value>(t).ok().and_then(|v| serde_json::to_string_pretty(&v).ok()) } else { None }.unwrap_or_else(|| t.to_string());
+    let words = |t: &str| laid_out(t).lines().map(|l| l.split_whitespace().map(str::to_string).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let same = |a: &[Vec<String>], b: &[Vec<String>]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.len() == b.len());
+    let (Some(a), Some(b)) = (were.first().map(|o| words(&o.text)), were.last().map(|o| words(&o.text))) else { return false };
+    let new: Vec<_> = std::iter::once(&out.text).chain(&out.also).map(|t| words(t)).collect();
+    // Without the same lines there's nothing to tell which word is which.
+    if !same(&a, &b) || new.iter().any(|n| !same(&a, n)) { return true; }
+    a.iter().zip(&b).enumerate().any(|(l, (a, b))| a.iter().zip(b).enumerate().any(|(w, (a, b))| a == b && new.iter().all(|n| &n[l][w] != a)))
 }
 
 /// Scripts the checks use are the same ones for both versions. A build may have put something beside them,
@@ -1728,6 +1783,35 @@ mod tests {
         assert!(!always_new(&were, &page("Ad two\nSaved 3.png", &["Ad two\nSaved 4.png"])));
     }
 
+    #[test]
+    fn knows_a_word_that_moved_from_one_that_varies() {
+        let says = |t: &str, also: &[&str]| Output { text: t.into(), also: also.iter().map(|s| s.to_string()).collect(), ..Default::default() };
+        let were = [says("file a1 has 541 B\ndone", &[]), says("file b2 has 541 B\ndone", &[])];
+        assert!(!moved(&were, &says("file c3 has 541 B\ndone", &[])));
+        assert!(moved(&were, &says("file c3 has 542 B\ndone", &[])));
+        assert!(moved(&were, &says("file c3 has 542 B\ndone", &["file d4 has 543 B\ndone"])));
+        assert!(!moved(&were, &says("file c3 has 542 B\ndone", &["file d4 has 541 B\ndone"])));
+        assert!(moved(&were, &says("file c3 has 541 B\nwarning\ndone", &[])));
+    }
+
+    #[test]
+    fn takes_json_one_value_at_a_time() {
+        let says = |id: &str, size: u32, packed: u32, n: u32| Output { kind: "json".into(), text: format!(r#"[{{"id":"{id}","size":{size},"packed":{packed},"teas":{n}}}]"#), ..Default::default() };
+        let were = [says("a", 541, 337, 2), says("b", 541, 337, 2)];
+        assert!(!moved(&were, &says("c", 541, 337, 2)));
+        // Two values that come from luck, each in another run, and one that's really different.
+        let mut out = says("c", 542, 338, 3);
+        assert!(moved(&were, &out));
+        out.text = with_luck(&were, &out.text, &says("d", 541, 338, 3).text);
+        out.text = with_luck(&were, &out.text, &says("e", 542, 337, 3).text);
+        let same = |a: &str, b: &Output| assert_eq!(serde_json::from_str::<serde_json::Value>(a).unwrap(), serde_json::from_str::<serde_json::Value>(&b.text).unwrap());
+        same(&out.text, &says("c", 541, 337, 3));
+        assert!(moved(&were, &out));
+        same(&other_values(&were[0].text, &were[1].text, &says("f", 542, 337, 2).text).unwrap(), &says("b", 542, 337, 2));
+        assert!(other_values("[1]", "[1]", "[1,2]").is_none());
+        assert_eq!(with_luck(&were, "{}", "{}"), "{}");
+    }
+
     #[cfg(unix)]
     #[test]
     fn asks_the_old_version_again_before_it_believes_a_difference() {
@@ -1745,7 +1829,9 @@ mod tests {
         std::fs::write(root.join("a.txt"), "two").unwrap();
         // A clock that says the same in the first two runs, and something that's really different.
         let clock = format!("echo x >> '{0}/runs'; n=$(wc -l < '{0}/runs'); echo \"It is 12:00:0$((n / 3))\"", all.display());
-        let plan: Plan = serde_json::from_value(serde_json::json!({ "checks": [{ "title": "Clock", "expect": "same", "command": clock }, { "title": "Read it", "expect": "same", "command": "cat a.txt" }] })).unwrap();
+        // A slow one with another name each time, and a size that only the third run has.
+        let sizes = format!("sleep 2.1; echo x >> '{0}/sizes'; n=$(wc -l < '{0}/sizes'); echo \"file $((n * 7919)) has $([ $n -eq 3 ] && echo 542 || echo 541) B\"", all.display());
+        let plan: Plan = serde_json::from_value(serde_json::json!({ "checks": [{ "title": "Clock", "expect": "same", "command": clock }, { "title": "Read it", "expect": "same", "command": "cat a.txt" }, { "title": "Size", "expect": "same", "command": sizes }] })).unwrap();
         let runner = Runner::default();
         assert!(runner.begin(runner.stops()));
         let rt = tokio::runtime::Runtime::new().unwrap();
@@ -1755,6 +1841,9 @@ mod tests {
         assert_eq!(before, "It is 12:00:00");
         assert_ne!(before, again);
         assert_eq!(said(&r.checks[1]), ["one", "one", "two"]);
+        let size = &r.checks[2];
+        assert!(size.after.text.contains("542 B") && size.after.also.iter().any(|t| t.contains("541 B")));
+        assert_eq!((size.after.also.len(), size.again.also.len()), (1, 1));
         let (old, _) = copies(&root).unwrap();
         std::fs::remove_dir_all(old.parent().unwrap()).unwrap();
         std::fs::remove_dir_all(&all).unwrap();

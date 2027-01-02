@@ -529,9 +529,10 @@ test('a run can be stopped', async () => {
 });
 
 test('leaves nothing running when perspica ends', async () => {
-    // Three for the run that got through, two with fresh data after it, and the two that are up now.
+    // Three for the run that got through and one more of the old version, since what a command reads varies and was
+    // different. Then two with fresh data, and the two that are up now.
     assert.equal((await fetch(url + '/api/preview/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plan: (await behavior()).plan_id, only_start: true }) })).status, 200);
-    assert.equal(pids().length, 7);
+    assert.equal(pids().length, 8);
     assert.equal(pids().filter(alive).length, 2);
     const gone = new Promise(r => server.once('exit', r)), id = server.pid;
     server.kill('SIGINT');
