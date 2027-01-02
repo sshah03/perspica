@@ -283,11 +283,31 @@ pub fn copy_at(root: &std::path::Path, commit: &str, dir: &std::path::Path) -> R
             git_cmd(&["clone", "-q", "--shared", "--no-checkout", &from, &at])?;
         }
     }
+    download_missing(&root.display().to_string(), commit)?;
     git_cmd(&["-C", &at, "checkout", "-q", "--force", "--detach", commit])?;
     for (path, commit) in submodules(root, commit)? {
         copy_at(&root.join(&path), &commit, &dir.join(&path)).map_err(|e| format!("The submodule {path} doesn't have {commit} here. `git submodule update --init` may fetch it. {e}"))?;
     }
     Ok(())
+}
+
+/// A clone made with `--filter` downloads a file when something first reads it. Its copy doesn't know where from, so
+/// what the commit needs is downloaded here first, all at once like git does it.
+fn download_missing(from: &str, commit: &str) -> Result<(), String> {
+    let Ok(partial) = git_cmd(&["-C", from, "config", "--get-regexp", r"^remote\..*\.promisor$", "true"]) else { return Ok(()) };
+    let Some(remote) = partial.lines().next().and_then(|l| l.strip_prefix("remote.")?.split_once(".promisor")).map(|(name, _)| name.to_string()) else { return Ok(()) };
+    let all = git_cmd(&["-C", from, "rev-list", "--objects", "--missing=print", "--no-walk", commit])?;
+    let missing: Vec<&str> = all.lines().filter_map(|l| l.strip_prefix('?')).collect();
+    if missing.is_empty() { return Ok(()); }
+    let failed = |e: String| format!("Some files of {} were never downloaded here, and git couldn't get them now. {e}", &commit[..commit.len().min(10)]);
+    let mut child = Command::new("git")
+        .args(["-C", from, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", &remote, "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin"])
+        .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped())
+        .spawn().map_err(|e| failed(e.to_string()))?;
+    let wrote = child.stdin.take().map(|mut i| std::io::Write::write_all(&mut i, (missing.join("\n") + "\n").as_bytes()));
+    let done = child.wait_with_output().map_err(|e| failed(e.to_string()))?;
+    if !done.status.success() { return Err(failed(String::from_utf8_lossy(&done.stderr).trim().to_string())); }
+    wrote.transpose().map_err(|e| failed(e.to_string())).map(|_| ())
 }
 
 /// What `git clone --shared` does, for a repository without its whole history. Git copies all of such a one
@@ -1124,6 +1144,13 @@ mod tests {
         let at = copy.display().to_string();
         assert_eq!(git(&at, &["describe", "--tags", "v1"]).trim(), "v1");
         assert_eq!(git(&at, &["status", "--porcelain"]), "");
+        // The one before that was never read. Once more with all of the history.
+        copy_at(all.join("part").as_path(), git(&part, &["rev-parse", "HEAD~2"]).trim(), &copy).unwrap();
+        assert_eq!(std::fs::read_to_string(copy.join("a.txt")).unwrap(), "two");
+        let (lazy, other) = (all.join("lazy").display().to_string(), all.join("other"));
+        git_cmd(&["clone", "-q", "--filter=blob:none", "--no-checkout", &format!("file://{whole}"), &lazy]).unwrap();
+        copy_at(all.join("lazy").as_path(), old.trim(), &other).unwrap();
+        assert_eq!(std::fs::read_to_string(other.join("a.txt")).unwrap(), "three");
         std::fs::remove_dir_all(&all).unwrap();
     }
 
