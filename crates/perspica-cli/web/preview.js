@@ -533,13 +533,15 @@ async function compareOutputs(before, again, after, common = new Set(), about = 
     // Nothing to compare when neither version got through it. 126 and 127 are the shell not finding the command.
     const stopped = o => o.error || o.stuck || (!web && o.status >= 126 && o.status <= 127 && (plain(o.text).trim() || `It ended with ${o.status}.`));
     const died = o => !web && CRASHES[o.status];
-    const crashed = o => died(o) || !web && o.status > 0 && /^Traceback \(most recent call last\)|^\s+at .+:\d+:\d+\)?$|panicked at |^Exception in thread/m.test(o.text) && plain(o.text).trim();
+    // What comes after it in a pipe can hide how a command ended, and a crash in Go is plain from its words.
+    const crashed = o => died(o) || !web && (o.status > 0 || /^panic: .*\n+(.*\n){0,3}(goroutine \d+ \[|\[signal )/m.test(o.text)) && /^Traceback \(most recent call last\)|^panic: |^\s+at .+:\d+:\d+\)?$|panicked at |^Exception in thread/m.test(o.text) && plain(o.text).trim();
     const failed = (stopped(before) && stopped(again) && stopped(after)) || (crashed(before) && (died(after) ? `It crashed with ${died(after)}.` : crashed(after)));
     if (failed) return { lines: [], pic: null, differs: false, failed, broken: false, varies: false, unsteady: false, summary: 'It didn\'t get through in either version, so it says nothing about the change.' };
     if (after.error && !before.error) say.push(`It doesn't work any more. ${esc(truncate(after.error.split('\n')[0], 160))}`);
     else if (before.error && !after.error) say.push('It works now. It didn\'t before.');
     const crash = !crashed(before) && !crashed(again) && crashed(after);
     if (crash) say.push(died(after) ? `It crashed with ${crash}.` : `It crashed. ${code(gist(crash), 160)}`);
+    else if (!died(before) && crashed(before) && crashed(again) && !after.error && !crashed(after)) say.push(`It crashed before. ${code(gist(crashed(before)), 160)}${fullStop(truncate(gist(crashed(before)), 160))}`);
     else if (died(before) && !after.error) say.push(`It crashed with ${died(before)} before, and ends with ${after.status} now.`);
     else if (before.status !== after.status && !before.error && !after.error) say.push(`${web ? 'Answered' : 'Ended with'} ${before.status}, now ${after.status}.`);
     // An answer and a refusal have nothing in common to compare.
@@ -1198,7 +1200,7 @@ function isOpen(it) {
 }
 
 /** The line of an error that says the most, which in a traceback is the last one. */
-const gist = e => { const ls = e.split('\n').map(l => l.trim()).filter(Boolean); return ls.findLast(l => /^[\w.]*(Error|Exception|Interrupt)\b|panicked at/.test(l)) || ls[0] || ''; };
+const gist = e => { const ls = e.split('\n').map(l => l.trim()).filter(Boolean); return ls.findLast(l => /^[\w.]*(Error|Exception|Interrupt)\b|^panic: |panicked at/.test(l)) || ls[0] || ''; };
 
 function cardHtml(it) {
     const m = previewMark(it), c = it.check, open = isOpen(it), same = alike(it), last = wrongBefore(it);
