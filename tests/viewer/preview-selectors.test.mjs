@@ -77,6 +77,15 @@ test('an app that ends when its input does stays up', async () => {
     assert.deepEqual((await behavior()).results.checks.map(c => c.after.status), [200]);
 });
 
+test('a random tip is not a change in the picture, and one that took its place for good is', async () => {
+    write('.perspica/preview.json', JSON.stringify({ ...plan, checks: [{ title: 'Tip', expect: 'same', page: '/tip' }, { title: 'Stays', expect: 'same', page: '/tip-stays' }] }));
+    assert.equal((await run((await behavior()).plan_id)).status, 200);
+    assert.deepEqual((await behavior()).results.checks.map(c => !!c.after.chance), [true, false]);
+    await page.reload();
+    await page.until('B.items.length');
+    assert.deepEqual(await page.run('B.items.map(i => [i.flag, !!i.pic?.boxes.length])'), [['same', false], ['unexpected', true]]);
+});
+
 test('what is drawn a bit differently every time is not a change, and what is added beside it is', async () => {
     write('.perspica/preview.json', JSON.stringify({ ...plan, checks: [{ title: 'Drawn', expect: 'same', page: '/drawn' }, { title: 'Meant', expect: 'change', page: '/drawn' }, { title: 'More', expect: 'same', page: '/drawn-more' }] }));
     assert.equal((await run((await behavior()).plan_id)).status, 200);

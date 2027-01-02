@@ -214,6 +214,11 @@ pub struct Output {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub differed_once: bool,
     pub ms: u64,
+    /// Where a page has words that are other ones each time, in both versions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chance: Vec<[i64; 4]>,
+    #[serde(skip)]
+    blocks: Vec<crate::browser::Block>,
     #[serde(skip)]
     cookies: BTreeMap<String, String>,
     /// The check may have saved something, so the next one shouldn't see what's there now.
@@ -255,6 +260,23 @@ impl Checked {
     /// When the old version only got through it one time out of two, that time is the one to compare with.
     fn compare_with_what_worked(&mut self) {
         if self.before.went_wrong(&self.check) && !self.again.went_wrong(&self.check) { std::mem::swap(&mut self.before, &mut self.again); }
+    }
+
+    /// A random tip is another one each time, and two of them can have words in the same place. Where the words vary in
+    /// both versions, the picture has nothing to say. What took the place of a tip and stays still counts.
+    fn find_chance(&mut self) {
+        let bare = |t: &str| t.split_whitespace().collect::<String>();
+        let varying = |blocks: &[crate::browser::Block], others: &[&String]| -> Vec<Vec<[i64; 4]>> {
+            let others: Vec<String> = others.iter().map(|t| bare(t)).collect();
+            blocks.iter().filter(|(t, _)| { let t = bare(t); others.iter().any(|o| !o.contains(&t)) }).map(|(_, at)| at.clone()).collect()
+        };
+        let Checked { before, again, after, .. } = self;
+        let mut old = varying(&before.blocks, &std::iter::once(&again.text).chain(&again.also).collect::<Vec<_>>());
+        old.extend(varying(&again.blocks, &[&before.text]));
+        let new = varying(&after.blocks, &after.also.iter().collect::<Vec<_>>());
+        let near = |a: &[[i64; 4]], b: &[[i64; 4]]| a.iter().any(|a| b.iter().any(|b| a[0] < b[2] + 24 && b[0] < a[2] + 24 && a[1] < b[3] + 24 && b[1] < a[3] + 24));
+        let both = old.iter().filter(|o| new.iter().any(|n| near(o, n))).chain(new.iter().filter(|n| old.iter().any(|o| near(o, n))));
+        after.chance = both.flatten().copied().collect();
     }
 
     /// Pictures of the steps take a lot of room, so only the first few that differ are kept.
@@ -589,7 +611,7 @@ impl Side {
                 Way::Request { request } => http.send(&self.url(""), request, &session).map(|o| Output { saved: !request.only_reads(), ..o }),
                 Way::Page { page, steps, size } => {
                     let seen = self.visit(page, steps, *size, &session, browser, patience)?;
-                    Ok(Output { kind: "page".into(), status: seen.status, text: seen.text, earlier: seen.earlier, image: Some(seen.image), moving: seen.moving, shots: seen.shots.into_iter().map(Some).collect(), problems: seen.problems, stuck: seen.failed, stuck_at: seen.failed_at, ages: seen.ages, values: seen.values, clock: seen.clock, saved: seen.saved, ..Default::default() })
+                    Ok(Output { kind: "page".into(), status: seen.status, text: seen.text, earlier: seen.earlier, image: Some(seen.image), moving: seen.moving, shots: seen.shots.into_iter().map(Some).collect(), problems: seen.problems, stuck: seen.failed, stuck_at: seen.failed_at, ages: seen.ages, values: seen.values, clock: seen.clock, blocks: seen.blocks, saved: seen.saved, ..Default::default() })
                 }
             }
         })();
@@ -619,6 +641,7 @@ impl Side {
         };
         clean(&mut o.text);
         if let Some(e) = &mut o.earlier { clean(e); }
+        o.blocks.iter_mut().for_each(|b| clean(&mut b.0));
         o.problems.iter_mut().chain(&mut o.error).chain(&mut o.stuck).chain(o.headers.values_mut()).for_each(clean);
         o
     }
@@ -1414,7 +1437,7 @@ impl Runner {
             let _ = self.start_both(&old, &new, plan, &http);
         }
         let checks = plan.checks.iter().cloned().zip(before).zip(again).zip(after)
-            .map(|(((check, before), again), after)| { let mut c = Checked { check, before, again, after }; c.compare_with_what_worked(); c.keep_what_differs(); c }).collect();
+            .map(|(((check, before), again), after)| { let mut c = Checked { check, before, again, after }; c.compare_with_what_worked(); c.find_chance(); c.keep_what_differs(); c }).collect();
         Ok(Some(Results { plan: id, saved_at: crate::saved::now(), seconds, base: base.to_string(), checks, stumbled: stumbled.into_inner() }))
     }
 

@@ -44,6 +44,12 @@ createServer((q, r) => {
         const box = x => [[x, 60, 1, 0], [x, 260, 1, 0], [x, 60, 0, 1], [x + 200, 60, 0, 1]].map(s => '<polyline fill="none" stroke="black" stroke-width="3" points="' + side(...s) + '"/>').join('');
         r.setHeader('Content-Type', 'text/html'); r.end('<!doctype html><svg width="900" height="300">' + box(40) + (q.url === '/drawn-more' && typeof ${total} === 'string' ? '<circle cx="600" cy="160" r="60"/>' : '') + '</svg>'); return;
     }
+    // A tip that's another one each time. The new version's begin with the same words, or it has the same one every time.
+    if (q.url.startsWith('/tip')) {
+        globalThis.tips = (globalThis.tips || 0) + 1;
+        const word = Array.from({ length: 8 }, () => 'abcdefghij'[Math.floor(Math.random() * 10)]).join(''), now = typeof ${total} === 'string';
+        r.setHeader('Content-Type', 'text/html'); r.end('<!doctype html><h1>Tips</h1><p style="width:600px;text-align:center">' + (!now ? word : q.url === '/tip-stays' ? 'There are no more tips today' : 'Hold down <b>' + ['Shift</b> when you click on a note to move it', 'Enter</b> when you click on a line to keep it'][globalThis.tips % 2]) + '</p>'); return;
+    }
     if (q.url === '/early') { r.setHeader('Content-Type', 'text/html'); r.end('<!doctype html><div id="list"></div><p style="display:none">Kept hidden</p><select><option>One</option><option>In a list</option></select><div style="display:contents">Without a box</div><script>const data = ["Kept in a script", "Late beans"]; setTimeout(() => { list.textContent = data[1]; }, 1200);</script>'); return; }
     if (q.url === '/editor') { r.setHeader('Content-Type', 'text/html'); r.end('<!doctype html><div id="note" contenteditable>An old note.</div><p id="said">Nothing</p><script>note.oninput = () => { said.textContent = note.textContent === "A new one." ? "Only the new one" : "Both"; };</script><div id="more" contenteditable>ab</div><p id="now"></p><script>more.oninput = () => { now.textContent = "Now " + more.innerText.split(String.fromCharCode(10)).filter(Boolean).join("/"); };</script>'); return; }
     if (q.url === '/evening') { r.setHeader('Content-Type', 'text/html'); r.end('<!doctype html><p id="is"></p><script>document.getElementById("is").textContent = matchMedia("(prefers-color-scheme: dark)").matches ? "It is dark" : "It is light";</script>'); return; }
