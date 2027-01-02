@@ -366,6 +366,10 @@ test('a command that crashes is said to', async () => {
     assert.match(broke.summary, /^It crashed with a segmentation fault\./);
     assert.equal(broke.broken, true);
     assert.equal((await compare(ends(139), ends(139), ends(139))).failed, 'It crashed with a segmentation fault.');
+    // One from Go, where what comes after the command hides how it ended.
+    const go = { text: 'load snapshots\npanic: runtime error: invalid memory address\n[signal SIGSEGV]', status: 0 }, well = { text: 'load snapshots\ndone', status: 0 };
+    assert.match((await compare(go, go, well)).summary, /^It crashed before\. panic: runtime error: invalid memory address/);
+    assert.match((await compare(well, well, go)).summary, /^It crashed\. panic: runtime error/);
 });
 
 test('a difference past the part that is kept is still a difference', async () => {
