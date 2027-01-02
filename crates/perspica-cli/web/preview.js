@@ -315,23 +315,31 @@ function sharedCells(was, now, w, h, CELL, cells, { cells: shared, looks }) {
 }
 
 /** Where two pictures differ, as boxes, leaving out what differs between two runs of the old version.
-    `moving` is how a page that never stops moving looked right after each of the three pictures. */
-async function pictureDiff(before, again, after, ages = [], patch = null, moving = null, afterAgain = null) {
-    const imgs = await Promise.all([before, again, after, ...afterAgain ? [afterAgain] : []].map(picture));
+    `moving` is how a page that never stops moving looked right after each of the three pictures. `afterAgain` and
+    `third` are from one more run of the new and the old version. */
+async function pictureDiff(before, again, after, ages = [], patch = null, moving = null, afterAgain = null, third = null) {
+    const imgs = await Promise.all([before, again, after, afterAgain || after, ...third ? [third] : []].map(picture));
     const w = Math.max(...imgs.map(i => i.width)), h = Math.max(...imgs.map(i => i.height)), CELL = 12;
     const px = imgs.map(i => { const c = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true }); c.drawImage(i, 0, 0); return c.getImageData(0, 0, w, h).data; });
     const cols = Math.ceil(w / CELL), rows = Math.ceil(h / CELL), hit = new Uint16Array(cols * rows), noise = new Uint8Array(cols * rows), edge = new Map();
     const by = (p, q, k) => Math.abs(p[k] - q[k]) + Math.abs(p[k + 1] - q[k + 1]) + Math.abs(p[k + 2] - q[k + 2]), far = (p, q, k) => by(p, q, k) > 24;
-    const strong = new Uint32Array(cols * rows);
+    const strong = new Uint32Array(cols * rows), twice = new Uint8Array(cols * rows), faint = new Uint8Array(cols * rows), apart = new Uint8Array(cols * rows);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
         const k = (y * w + x) * 4, c = Math.floor(y / CELL) * cols + Math.floor(x / CELL);
-        if (far(px[0], px[1], k)) { noise[c] = 1; if (c % cols) noise[c - 1] = 1; if ((c + 1) % cols) noise[c + 1] = 1; }
+        if (far(px[0], px[3], k)) twice[c] = 1;
+        if (far(px[2], px[3], k)) apart[c] = 1;
+        if (by(px[0], px[1], k) > 3 || third && by(px[0], px[4], k) > 3) faint[c] = 1;
+        if (far(px[0], px[1], k) || third && far(px[0], px[4], k)) { noise[c] = 1; if (c % cols) noise[c - 1] = 1; if ((c + 1) % cols) noise[c + 1] = 1; }
         if (far(px[0], px[2], k)) {
             hit[c]++; strong[c] += by(px[0], px[2], k);
             const e = edge.get(c);
             if (!e) edge.set(c, [x, y, x, y]); else { e[0] = Math.min(e[0], x); e[2] = Math.max(e[2], x); e[3] = y; }
         }
     }
+    // What isn't there each time the new version runs comes from luck.
+    hit.forEach((n, c) => { if (n && !twice[c]) hit[c] = 0; });
+    // So does a color that's picked at random, also when the old version picked two that look nearly the same.
+    faint.forEach((n, c) => { if (n && apart[c]) noise[c] = 1; });
     for (const [x, y, X, Y] of ages) for (let r = Math.floor(y / CELL); r <= Math.min(rows - 1, Math.floor(Y / CELL)); r++) for (let c = Math.max(0, Math.floor(x / CELL)); c <= Math.min(cols - 1, Math.floor(X / CELL)); c++) if (r >= 0) noise[r * cols + c] = 1;
     if (moving) {
         // Where the old version moves, and between its two runs, the new one may be anywhere too. That goes on
@@ -508,7 +516,7 @@ async function compareOutputs(before, again, after, common = new Set(), about = 
     if (usual) lines = lines.filter(l => !common.has(l.join('')) || l[0] === '+').map(l => common.has(l.join('')) ? [' ', l[1]] : l);
     const edits = lines.filter(l => l[0] !== ' ');
     const moves = before.moving?.length && again.moving?.length;
-    const pic = before.image && after.image ? await pictureDiff(before.image, again.image || before.image, after.image, [...before.ages?.length === after.ages?.length ? [...before.ages || [], ...after.ages || []] : [], ...after.chance || []], patch, moves ? [before.moving, again.moving, after.moving || []] : null, after.image_again) : null;
+    const pic = before.image && after.image ? await pictureDiff(before.image, again.image || before.image, after.image, [...before.ages?.length === after.ages?.length ? [...before.ages || [], ...after.ages || []] : [], ...after.chance || []], patch, moves ? [before.moving, again.moving, after.moving || []] : null, after.image_again, again.image_again) : null;
     // With no other words changed, that many marks in the picture are those same changes.
     if (usual && !edits.length && pic?.boxes.length <= usual) pic.boxes = [];
     const fresh = after.problems.filter(p => p !== after.stuck && !before.problems.includes(p) && !again.problems.includes(p));

@@ -212,6 +212,18 @@ test('a value is named by what is beside it', async () => {
     assert.doesNotMatch((await compare(list(twice, rows(twice)), list(twice, rows(twice)), list(now, rows(now)))).summary, /Payments was/);
 });
 
+test('a mark in a picture has to be there each time, and not in any run of the old version', async () => {
+    const marks = await page.run(`(async () => {
+        const draw = (...at) => { const c = document.createElement('canvas'); c.width = 600; c.height = 200; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 600, 200); x.fillStyle = '#036'; for (const n of at) x.fillRect(n * 60, 60, 24, 24); return c.toDataURL().split(',')[1]; };
+        const count = async (...of) => (await pictureDiff(...of.slice(0, 3), [], null, null, ...of.slice(3))).boxes.length;
+        const filled = color => { const c = document.createElement('canvas'); c.width = 600; c.height = 200; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 600, 200); x.fillStyle = color; x.fillRect(200, 60, 80, 40); return c.toDataURL().split(',')[1]; };
+        const colors = [await count(...['#f0dcd6', '#f0dcdb', '#ffc4c4', '#e0f2c8'].map(filled)), await count(...['#f0dcd6', '#f0dcd6', '#ffc4c4', '#e0f2c8'].map(filled)), await count(...['#f0dcd6', '#f0dcdb', '#ffc4c4', '#ffc4c4'].map(filled))];
+        return [colors, await count(draw(1), draw(3), draw(7)), await count(draw(1), draw(3), draw(7), draw(9)), await count(draw(1), draw(3), draw(7, 5), draw(9, 5)), await count(draw(1), draw(1), draw(1, 5), draw(1, 5), draw(1, 5)), await count(draw(1), draw(1), draw(1, 5), draw(1, 5), draw(3))];
+    })()`);
+    // Two that are nearly alike and two that aren't are picked at random. One that's always the same, or stays, isn't.
+    assert.deepEqual(marks, [[0, 1, 1], 1, 0, 1, 0, 1]);
+});
+
 test('marks one digit in a picture, right around it', async () => {
     const boxes = await page.run(`(async () => {
         const draw = (n, dot) => { const c = document.createElement('canvas'); c.width = 900; c.height = 300; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 900, 300); x.fillStyle = '#000'; x.font = '14px sans-serif'; x.fillText('Total', 40, 40); x.fillText(n, 700, 200); x.fillRect(100, 100, n === '35.00' ? 60 : 90, 20); if (dot) x.fillRect(400, 250, 1, 2); return c.toDataURL().split(',')[1]; };

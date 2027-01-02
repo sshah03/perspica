@@ -166,7 +166,7 @@ pub struct Output {
     /// PNG as base64.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
-    /// How the new version looked when it was tried again, for a page that the old one draws differently each time.
+    /// How a page looked in one more run of the same version, when it isn't the same each time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_again: Option<String>,
     /// How a page that never stops moving looked right after that.
@@ -1366,7 +1366,11 @@ impl Runner {
                             if out.kind != "json" { out.also.push(second.text); }
                             // The old version never gives the same, and the new one just did. That can be luck too.
                             for _ in 0..2 {
-                                if out.kind != "page" || out.saved || were[0].text == were[1].text || !always_new(&were, &out) { break; }
+                                if out.kind != "page" || were[0].text == were[1].text || !always_new(&were, &out) { break; }
+                                if out.saved {
+                                    drop(side.take());
+                                    side = Some(start()?);
+                                }
                                 let more = side.as_ref().expect("started above").check(c, plan, &http, &mut browser, patience);
                                 self.go_on()?;
                                 out.saved |= more.saved;
@@ -1424,7 +1428,10 @@ impl Runner {
                 let words = |o: &Output| o.text.replace(|c: char| c.is_ascii_digit(), "");
                 let alike = before[i].same_as(&again[i]);
                 let other = if alike || (words(&before[i]) == words(&again[i]) && words(&before[i]) != words(&o)) { std::mem::replace(&mut again[i], o) } else { o };
-                if !alike && other.kind != "json" { again[i].also.push(other.text); }
+                if !alike && other.kind != "json" {
+                    again[i].also.push(other.text);
+                    again[i].image_again = other.image.filter(|o| Some(o) != before[i].image.as_ref() && Some(o) != again[i].image.as_ref());
+                }
             }
         }
         // Only what never looks the same has use for another picture.
