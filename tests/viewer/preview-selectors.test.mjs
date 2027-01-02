@@ -30,11 +30,11 @@ test('finds what is inside something with certain words, and waits for late numb
 
 test('waits for words until they can be seen', async () => {
     const wait = (title, words) => ({ title, page: '/early', steps: [{ wait: 'text=' + words }] });
-    write('.perspica/preview.json', JSON.stringify({ ...plan, checks: [wait('Late', 'Late beans'), wait('List', 'In a list'), wait('No box', 'Without a box'), wait('Script', 'Kept in a script'), wait('Hidden', 'Kept hidden')] }));
+    write('.perspica/preview.json', JSON.stringify({ ...plan, checks: [wait('Late', 'Late beans'), wait('List', 'In a list'), wait('No box', 'Without a box'), wait('Script', 'Kept in a script'), wait('Hidden', 'Kept hidden'), wait('Pattern', '/^(Early|Late) beans$/'), wait('Any case', '/LATE b/i'), wait('No match', '/LATE b/')] }));
     assert.equal((await run((await behavior()).plan_id)).status, 200);
     const after = (await behavior()).results.checks.map(c => c.after);
     assert.match(after[0].text, /Late beans/);
-    assert.deepEqual(after.map(o => /never appeared/.test(o.stuck)), [false, false, false, true, true]);
+    assert.deepEqual(after.map(o => /never appeared/.test(o.stuck)), [false, false, false, true, true, false, false, true]);
 });
 
 test('an app that ends as it starts gets a second try, and it says so', async () => {

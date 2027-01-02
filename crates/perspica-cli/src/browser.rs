@@ -248,7 +248,9 @@ const shown = e => {
     return e.getClientRects().length > 0 && getComputedStyle(e).visibility === 'visible';
 };
 const find = full => {
-    const says = words => e => textOf(e).toLowerCase().includes(words.toLowerCase());
+    // `text=/that|this/i` is a pattern in Playwright.
+    const pattern = words => { const m = words.match(/^\/(.+)\/([imsu]*)$/s); try { return m && new RegExp(m[1], m[2]); } catch { return null; } };
+    const says = words => { const like = pattern(words); return e => like ? like.test(textOf(e)) : textOf(e).toLowerCase().includes(words.toLowerCase()); };
     const has = words => e => says(words)(e) || !!within(e) && wordsIn(e).toLowerCase().includes(words.toLowerCase());
     const innermost = (words, top) => [...top.querySelectorAll('*')].filter(e => says(words)(e) && ![...e.children].some(says(words)));
     // What's before a :has-text is looked up as CSS, and what's after it is looked up inside what that found.
