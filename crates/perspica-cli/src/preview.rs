@@ -453,6 +453,33 @@ struct Side {
     sessions: Mutex<BTreeMap<String, Session>>,
     /// Who couldn't be signed in, how many times, and why.
     refused: Mutex<BTreeMap<String, (u8, String)>>,
+    /// Its commit and when that was made, which many programs put in their version.
+    commit: Option<(String, String)>,
+}
+
+/// The commit in this folder, with its time as `2027-01-02T10:20:30Z`.
+fn commit_of(dir: &Path) -> Option<(String, String)> {
+    let out = std::process::Command::new("git").arg("-C").arg(dir).args(["log", "-1", "--format=%H %cd", "--date=format-local:%Y-%m-%dT%H:%M:%SZ"]).env("TZ", "UTC").output().ok()?;
+    let (id, at) = std::str::from_utf8(&out.stdout).ok()?.trim().split_once(' ')?;
+    Some((id.to_string(), at.to_string()))
+}
+
+/// The text without the name of this commit, however much of it is there, and without its time. They're others after
+/// any change.
+fn without_commit(text: &str, (id, at): &(String, String)) -> String {
+    let (mut out, mut from) = (String::with_capacity(text.len()), 0);
+    while let Some(i) = text[from..].find(&id[..7]).map(|i| from + i) {
+        let end = i + text.as_bytes()[i..].iter().zip(id.as_bytes()).take_while(|(a, b)| a == b).count();
+        // `git describe` puts a g in front of it.
+        let before = text[..i].strip_suffix('g').unwrap_or(&text[..i]);
+        let whole = !before.ends_with(|c: char| c.is_ascii_alphanumeric()) && !text[end..].starts_with(|c: char| c.is_ascii_alphanumeric());
+        out.push_str(&text[from..i]);
+        out.push_str(if whole { "$COMMIT" } else { &text[i..end] });
+        from = end;
+    }
+    out.push_str(&text[from..]);
+    let digits: String = at.chars().filter(|c| c.is_ascii_digit()).collect();
+    out.replace(at, "$COMMIT_TIME").replace(&digits, "$COMMIT_TIME")
 }
 
 /// A port for an app, which only takes it some time later. The high ones that a computer picks by itself also
@@ -484,7 +511,7 @@ impl Side {
         let port = ports[0];
         let data = std::env::temp_dir().join(format!("perspica-run-{}-{port}", std::process::id()));
         std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
-        Ok(Side { place: Place { dir: dir.to_path_buf(), port, data, more: [ports[1], ports[2]] }, app: None, stop: None, sessions: Default::default(), refused: Default::default() })
+        Ok(Side { place: Place { dir: dir.to_path_buf(), port, data, more: [ports[1], ports[2]] }, app: None, stop: None, sessions: Default::default(), refused: Default::default(), commit: commit_of(dir) })
     }
 }
 
@@ -624,7 +651,7 @@ impl Side {
             .map(|f| format!("{} {}\n", f.path().display(), crate::git::file_id(&f.path()))).collect::<std::collections::BTreeSet<_>>().into_iter().collect()
     }
 
-    /// Takes out what differs only because there are two copies: their folders, ports and names.
+    /// Takes out what differs only because there are two copies: their folders, ports, names and commits.
     fn tidy(&self, mut o: Output) -> Output {
         let mut names = vec![];
         for (path, name) in [(&self.data, "$PERSPICA_DATA"), (&self.dir, ".")] {
@@ -639,9 +666,17 @@ impl Side {
             if !s.contains(from.as_str()) { continue; }
             *s = match from.split_once(':').filter(|_| to.starts_with("$PORT")) { Some((host, _)) => s.replace(from, &format!("{host}:{to}")), None => s.replace(from, to) };
         };
+        let clean = |s: &mut String| {
+            clean(s);
+            if let Some(c) = &self.commit { if s.contains(&c.0[..7]) || s.contains(&c.1) { *s = without_commit(s, c); } }
+        };
         clean(&mut o.text);
         if let Some(e) = &mut o.earlier { clean(e); }
-        o.blocks.iter_mut().for_each(|b| clean(&mut b.0));
+        for (text, at) in &mut o.blocks {
+            clean(text);
+            // It's another one in the picture too.
+            if text.contains("$COMMIT") { o.ages.extend(at.iter().copied()); }
+        }
         o.problems.iter_mut().chain(&mut o.error).chain(&mut o.stuck).chain(o.headers.values_mut()).for_each(clean);
         o
     }
@@ -1686,7 +1721,7 @@ mod tests {
         for line in ["kill -SEGV $$", "sh -c 'kill -SEGV $$'; exit $?"] { assert_eq!(place().run(line, Duration::from_secs(5)).status, Some(139)); }
 
         // What a step starts is there for the next one, and ends with the version it was for.
-        let side = Side { place: place(), app: None, stop: None, sessions: Default::default(), refused: Default::default() };
+        let side = Side { place: place(), app: None, stop: None, sessions: Default::default(), refused: Default::default(), commit: None };
         side.do_step("sleep 60 & echo $! > helper").unwrap();
         let id = std::fs::read_to_string(data.join("helper")).unwrap();
         assert!(up(&id));
@@ -1795,6 +1830,15 @@ mod tests {
     }
 
     #[test]
+    fn leaves_out_the_commit_of_each_version() {
+        let c = ("8a0c43e7f9cd4d9484d4ae8ef859a395940afb8f".to_string(), "2026-12-31T13:47:29Z".to_string());
+        let said = |t: &str| without_commit(t, &c);
+        assert_eq!(said("tea v1-8a0c43e7f9cd4d9484d4ae8ef859a395940afb8f built 2026-12-31T13:47:29Z"), "tea v1-$COMMIT built $COMMIT_TIME");
+        assert_eq!(said("v0.0.0-20261231134729-8a0c43e7f9cd+dirty, v1-3-g8a0c43e7"), "v0.0.0-$COMMIT_TIME-$COMMIT+dirty, v1-3-g$COMMIT");
+        for other in ["8a0c43e8f9cd", "18a0c43e7", "8a0c43", "é8a0c43e7zé"] { assert_eq!(said(&format!("id {other}")), format!("id {other}")); }
+    }
+
+    #[test]
     fn takes_json_one_value_at_a_time() {
         let says = |id: &str, size: u32, packed: u32, n: u32| Output { kind: "json".into(), text: format!(r#"[{{"id":"{id}","size":{size},"packed":{packed},"teas":{n}}}]"#), ..Default::default() };
         let were = [says("a", 541, 337, 2), says("b", 541, 337, 2)];
@@ -1889,7 +1933,7 @@ mod tests {
         // A version's data is deleted with it, so this needs a folder of its own.
         let dir = std::env::temp_dir().join(format!("perspica-refused-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let side = Side { place: Place { dir: dir.clone(), port, data: dir, more: [0, 0] }, app: None, stop: None, sessions: Default::default(), refused: Default::default() };
+        let side = Side { place: Place { dir: dir.clone(), port, data: dir, more: [0, 0] }, app: None, stop: None, sessions: Default::default(), refused: Default::default(), commit: None };
         let rt = tokio::runtime::Runtime::new().unwrap();
         let http = Http::new(rt.handle().clone()).unwrap();
         let login: Login = serde_json::from_str(r#"{"request":{"method":"POST","path":"/login"}}"#).unwrap();
