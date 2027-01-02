@@ -202,12 +202,15 @@ function linesOf(o) {
 // These follow from the rest of the answer, or say when and by what it was sent.
 const FOLLOWS = /^(date|age|expires|etag|last-modified|content-length|content-type|content-encoding|transfer-encoding|connection|keep-alive|location|server|server-timing|x-(request|trace|correlation)-id|x-runtime|x-response-time)$/;
 
+// How long until someone can ask again, or when that is.
+const RESET = /^(x-)?rate-?limit-reset(-after)?$/;
+
 /** The headers that came, went or say something else, as [name, before, after]. */
 function headerChanges(before, again, after) {
     // A cookie is another one every time, and what it allows isn't.
     const read = o => new Map(Object.entries(o.headers || {}).filter(([k]) => !FOLLOWS.test(k)).map(([k, v]) => [k, k === 'set-cookie' ? v.replace(/;\s*expires=[^;]*?(GMT|(?=;|$))/gi, '').replace(/(^|, )([^=;,\s]+)=[^;,]*/g, '$1$2=\u2026') : v]));
     const [a, c, b] = [before, again, after].map(read);
-    return [...new Set([...a.keys(), ...b.keys()])].filter(k => a.get(k) === c.get(k) && a.get(k) !== b.get(k)).map(k => [k, a.get(k), b.get(k)]);
+    return [...new Set([...a.keys(), ...b.keys()])].filter(k => a.get(k) === c.get(k) && a.get(k) !== b.get(k) && !(RESET.test(k) && a.has(k) && b.has(k))).map(k => [k, a.get(k), b.get(k)]);
 }
 
 /** The names of JSON fields that came, went or have another value, by where they are. */

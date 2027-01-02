@@ -300,6 +300,13 @@ test('says so when an answer is empty, or only one value', async () => {
     assert.equal(await said(true, false), 'The answer was true, now false.');
 });
 
+test('when a limit ends is another time in each run, and the limit itself counts', async () => {
+    const o = (reset, limit) => ({ kind: 'json', status: 200, text: '{}', headers: { 'content-type': 'application/json', ...reset && { 'x-rate-limit-reset': reset }, 'x-rate-limit-limit': limit } });
+    assert.equal((await compare(o('0', '4'), o('0', '4'), o('-0', '4'))).differs, false);
+    assert.equal((await compare(o('0', '4'), o('0', '4'), o('-0', '2'))).summary, 'The header x-rate-limit-limit was 4, now 2.');
+    assert.equal((await compare(o('', '4'), o('', '4'), o('1', '4'))).summary, 'The header x-rate-limit-reset: 1 is new.');
+});
+
 test('more runs tell a measured number from one that is different', async () => {
     const line = (ms, times, passed = 3) => `sleep 0.02: ${ms} ms (${times}x slower), ${passed} of 10 passed`, also = (...l) => ({ also: l });
     const old = { text: line(29.1, 1.7) }, twice = { text: line(28.4, 1.7), ...also(line(30.2, 1.8), line(27.9, 1.6)) };
