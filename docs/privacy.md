@@ -51,7 +51,7 @@ perspica looks for sessions in `~/.claude/projects` and `~/.codex/sessions`, or 
 
 ## Sharing a review
 
-HTML exports and GitHub comments leave out your sessions, Decisions and Preview. The model can see your prompts while it writes an analysis or a lesson, so perspica also removes sentences that quote them or mention what you asked for, and tells you how many it removed. It can miss short quotes and paraphrases. It also only checks against prompts it read in the same run, so don't combine `--no-sessions` with sharing an analysis you made without it. Read the result before you share it.
+HTML exports and GitHub comments leave out your sessions, Decisions and Preview. The exception is `--with-checks`, which puts what the checks in Preview showed in an HTML export, with their pictures, output and commands. The model can see your prompts while it writes an analysis or a lesson, so perspica also removes sentences that quote them or mention what you asked for, and tells you how many it removed. It can miss short quotes and paraphrases. It also only checks against prompts it read in the same run, so don't combine `--no-sessions` with sharing an analysis you made without it. Read the result before you share it.
 
 JSON output can include your prompts. If you plan to share it, use `--no-sessions` and leave out `-s` and `-d`.
 
