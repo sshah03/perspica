@@ -341,19 +341,26 @@ fn submodules(root: &std::path::Path, commit: &str) -> Result<Vec<(String, Strin
     }).collect())
 }
 
-/// Puts the code as it is now in `dir`, with what isn't committed. Ignored files stay out.
-pub fn copy_now(root: &std::path::Path, dir: &std::path::Path, built: bool) -> Result<(), String> {
+/// Files that aren't in Git and aren't ignored either.
+pub fn untracked(root: &std::path::Path) -> Result<Vec<String>, String> {
+    let all = git_cmd(&["-C", &root.display().to_string(), "ls-files", "-z", "--others", "--exclude-standard"])?;
+    Ok(all.split('\0').filter(|p| !p.is_empty()).map(String::from).collect())
+}
+
+/// Puts the code as it is now in `dir`, with what isn't committed. Ignored files stay out. When `dir` was built
+/// from this same code, `wrote` are the files that the build wrote, and those stay as they are.
+pub fn copy_now(root: &std::path::Path, dir: &std::path::Path, wrote: Option<&[std::path::PathBuf]>) -> Result<(), String> {
     let (from, at) = (root.display().to_string(), dir.display().to_string());
     let head = git_cmd(&["-C", &from, "rev-parse", "HEAD"])?;
     copy_at(root, head.trim(), dir)?;
     // Files that were untracked last time and are gone now. What was built is ignored, and stays.
     // When it was built from this same code, what isn't ignored stays too.
-    if !built { git_cmd(&["-C", &at, "clean", "-fdq"])?; }
+    if wrote.is_none() { git_cmd(&["-C", &at, "clean", "-fdq"])?; }
     let edited = git_cmd(&["-C", &from, LEAVE_INDEX[0], LEAVE_INDEX[1], "diff", "--no-relative", "--no-renames", "--name-only", "-z", "HEAD"])?;
-    let untracked = git_cmd(&["-C", &from, "ls-files", "-z", "--others", "--exclude-standard"])?;
+    let untracked: Vec<String> = untracked(root)?.into_iter().filter(|p| !wrote.is_some_and(|w| w.iter().any(|w| w == std::path::Path::new(p)))).collect();
     let subs: Vec<String> = submodules(root, "HEAD")?.into_iter().map(|(p, _)| p).collect();
-    for path in &subs { copy_now(&root.join(path), &dir.join(path), built)?; }
-    for path in edited.split('\0').chain(untracked.split('\0')).filter(|p| !p.is_empty() && !p.ends_with('/') && !subs.iter().any(|s| s == p)) {
+    for path in &subs { copy_now(&root.join(path), &dir.join(path), wrote.map(|_| &[][..]))?; }
+    for path in edited.split('\0').chain(untracked.iter().map(String::as_str)).filter(|p| !p.is_empty() && !p.ends_with('/') && !subs.iter().any(|s| s == p)) {
         copy_tree(&root.join(path), &dir.join(path)).map_err(|e| format!("Couldn't copy {path}: {e}"))?;
     }
     Ok(())
