@@ -60,7 +60,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: sshah03/perspica@v0.8.1
+      - uses: sshah03/perspica@v0.8.2
         with:
           require-author-quiz: "false"
 ```
@@ -89,7 +89,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: sshah03/perspica@v0.8.1
+      - uses: sshah03/perspica@v0.8.2
         with:
           require-author-quiz: "false"
 ```
