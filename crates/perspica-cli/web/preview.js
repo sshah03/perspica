@@ -508,7 +508,7 @@ async function compareOutputs(before, again, after, common = new Set(), about = 
     if (usual) lines = lines.filter(l => !common.has(l.join('')) || l[0] === '+').map(l => common.has(l.join('')) ? [' ', l[1]] : l);
     const edits = lines.filter(l => l[0] !== ' ');
     const moves = before.moving?.length && again.moving?.length;
-    const pic = before.image && after.image ? await pictureDiff(before.image, again.image || before.image, after.image, before.ages?.length === after.ages?.length ? [...before.ages || [], ...after.ages || []] : [], patch, moves ? [before.moving, again.moving, after.moving || []] : null, after.image_again) : null;
+    const pic = before.image && after.image ? await pictureDiff(before.image, again.image || before.image, after.image, [...before.ages?.length === after.ages?.length ? [...before.ages || [], ...after.ages || []] : [], ...after.chance || []], patch, moves ? [before.moving, again.moving, after.moving || []] : null, after.image_again) : null;
     // With no other words changed, that many marks in the picture are those same changes.
     if (usual && !edits.length && pic?.boxes.length <= usual) pic.boxes = [];
     const fresh = after.problems.filter(p => p !== after.stuck && !before.problems.includes(p) && !again.problems.includes(p));

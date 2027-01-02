@@ -29,6 +29,9 @@ pub struct Step {
 /// How the problem ends when a step waited for nothing.
 pub const NEVER: &str = "never appeared.";
 
+/// A piece of text on a page, and its lines as left, top, right and bottom.
+pub type Block = (String, Vec<[i64; 4]>);
+
 #[derive(Default)]
 pub struct Seen {
     /// PNG as base64.
@@ -54,6 +57,8 @@ pub struct Seen {
     pub values: Vec<(String, String)>,
     /// What time it was, in minutes of the day, here and in UTC.
     pub clock: Option<[u16; 2]>,
+    /// Each piece of text and where its lines are.
+    pub blocks: Vec<Block>,
     /// The steps may have saved something.
     pub saved: bool,
 }
@@ -134,6 +139,28 @@ const VALUES: &str = r#"(() => {
         }
     }
     return out;
+})()"#;
+
+/// Finds each piece of text on a page, like a paragraph or a cell, and where its lines are.
+const BLOCKS: &str = r#"(() => {
+    const all = new Map();
+    const walk = n => {
+        if (n.nodeType === 3 && n.data.trim() && n.parentElement) {
+            let e = n.parentElement;
+            while (e.parentElement && /^(inline|contents)/.test(getComputedStyle(e).display)) e = e.parentElement;
+            const r = document.createRange(); r.selectNodeContents(n);
+            const at = [...r.getClientRects()].filter(b => b.width).map(b => [b.left + scrollX, b.top + scrollY, b.right + scrollX, b.bottom + scrollY].map(Math.round));
+            if (!at.length) return;
+            if (!all.has(e)) all.set(e, ['', []]);
+            const b = all.get(e);
+            b[0] += n.data; b[1].push(...at);
+        }
+        if (all.size > 3000) return;
+        if (n.shadowRoot) walk(n.shadowRoot);
+        for (const c of n.childNodes) walk(c);
+    };
+    if (document.body) walk(document.body);
+    return [...all.values()];
 })()"#;
 
 /// What to open and how.
@@ -634,11 +661,12 @@ mod pipe {
             let ages = serde_json::from_value(self.eval(AGES)?).unwrap_or_default();
             let values = serde_json::from_value(self.eval(VALUES)?).unwrap_or_default();
             let clock = serde_json::from_value(self.eval("(() => { const d = new Date(); return [d.getHours() * 60 + d.getMinutes(), d.getUTCHours() * 60 + d.getUTCMinutes()]; })()")?).ok();
+            let blocks = serde_json::from_value(self.eval(BLOCKS)?).unwrap_or_default();
             let status = self.status;
             let mut problems = std::mem::take(&mut self.errors);
             problems.extend(failed.clone());
             let saved = acted && self.sent || look.steps.iter().any(|s| s.command.is_some());
-            Ok(Seen { image, moving, shots, text, earlier, problems, failed, failed_at, status, ages, values, clock, saved })
+            Ok(Seen { image, moving, shots, text, earlier, problems, failed, failed_at, status, ages, values, clock, blocks, saved })
         }
 
         /// Reads what Chrome has to say for a moment.
