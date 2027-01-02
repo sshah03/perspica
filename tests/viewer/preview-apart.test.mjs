@@ -113,7 +113,8 @@ test('fills an editor that selects its own text a moment later', async () => {
 test('a time from just now is known in a picture, and one from long ago is compared', async () => {
     write('.perspica/preview.json', JSON.stringify({ ...plan, checks: [{ title: 'Stamped', expect: 'same', page: '/stamped' }] }));
     assert.equal((await run((await behavior()).plan_id)).status, 200);
-    assert.equal((await behavior()).results.checks[0].after.ages.length, 1);
+    // The time in the name, and the number in front of ms, which is an element of its own.
+    assert.equal((await behavior()).results.checks[0].after.ages.length, 2);
 });
 
 test("doesn't take a second time that went wrong for what differs every time", async () => {

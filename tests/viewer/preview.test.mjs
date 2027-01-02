@@ -176,6 +176,14 @@ test('a time that varies may also be one that something else always takes', asyn
     assert.equal((await compare(took(3, 0), took(3, 0), took(3, 9))).differs, true);
 });
 
+test('taking 1 ms is no different from taking none', async () => {
+    const parsed = (n, tea = 'Green tea') => ({ kind: 'page', status: 200, text: `${tea}\nParsed in ${n} ms. Rendered in 0 ms.` });
+    assert.equal((await compare(parsed(0), parsed(0), parsed(1))).differs, false);
+    assert.equal((await compare(parsed(0), parsed(0), parsed(1, 'Black tea'))).summary, 'Green tea is now Black tea.');
+    assert.equal((await compare(parsed(0), parsed(0), parsed(900))).differs, true);
+    assert.equal((await compare(...['in 2 days', 'in 2 days', 'in 3 days'].map(text => ({ kind: 'page', status: 200, text })))).differs, true);
+});
+
 test('does not blame the new version for what the old one does now and then', async () => {
     const fine = { ...out({ text: 'Beans' }), kind: 'page', status: 200 }, stuck = why => ({ ...fine, text: 'Nothing yet', problems: [why], stuck: why });
     const c = await compare(fine, stuck('text=Beans never appeared.'), stuck('text=Beans never appeared.'));

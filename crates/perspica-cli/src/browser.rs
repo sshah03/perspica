@@ -113,7 +113,9 @@ const AGES: &str = r#"(() => {
     // The time it is now, without the seconds.
     const d = new Date(), now = [d.getHours() * 60 + d.getMinutes(), d.getUTCHours() * 60 + d.getUTCMinutes()], current = t => { const m = /^\W*(\d{1,2}):(\d\d)( ?[ap]\.?m\.?)?\W*$/i.exec(t); return !!m && now.some(at => (at - m[1] * 60 - m[2] + 1440) % 720 < 3); };
     const walk = n => {
-        if (n.nodeType === 3 && n.data.length < 80 && (age.test(n.data) || recent(n.data) || current(n.data))) {
+        // The number of ms can stand apart from the word after it.
+        const beside = n.nodeType === 3 && /^\s*\d+(\.\d+)?\s*$/.test(n.data) && /^\s*(ms|\u00b5s)\b/.test(n.parentElement?.nextSibling?.data || '');
+        if (n.nodeType === 3 && n.data.length < 80 && (beside || age.test(n.data) || recent(n.data) || current(n.data))) {
             const r = document.createRange(); r.selectNodeContents(n);
             for (const b of r.getClientRects()) if (b.width) out.push([b.left + scrollX, b.top + scrollY, b.right + scrollX, b.bottom + scrollY].map(Math.round));
         }

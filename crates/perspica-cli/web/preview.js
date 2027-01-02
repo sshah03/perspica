@@ -92,6 +92,13 @@ function asTimed(before, others, first) {
     return ls => ls.map(l => first.includes(l) || key(l) === l ? l : had.get(key(l)) ?? l);
 }
 
+/** Takes lines from a later run, and gives something that was done in a few ms the time it took at first. Whether that
+    was 0 ms or 1 comes from luck, also when it was the same twice. */
+function asQuick(first) {
+    const key = l => l.replace(/\b(in|took)( about)? \d+(\.\d+)?(?= ?(ms|\u00b5s)\b)/gi, t => parseFloat(t.match(/[\d.]+$/)[0]) < 20 ? VARIES : t), had = new Map(first.map(l => [key(l), l]));
+    return ls => ls.map(l => first.includes(l) || key(l) === l ? l : had.get(key(l)) ?? l);
+}
+
 const UPTIME = /(\w*up_?time\w*"?(?:\s*[:=]\s*|\s)"?)(\d+(?:\.\d+)?)(?![\d.]|\s*%)/gi;
 
 /** An answer from a later run, where an app that ran for 9 seconds then has run for 16 now. Longer than checks take,
@@ -485,7 +492,7 @@ async function compareOutputs(before, again, after, common = new Set(), about = 
     [again, after] = [again, after].map(o => upSince(o, before));
     const seen = [before, again, after], [a, c, b] = withoutTicking(seen);
     // The same lines in another order isn't text that varies.
-    const first = linesOf(a), asFirst = asTimed(before, [again, after], first), later = o => asFirst(anHourLater(linesOf(o), first)), more = o => (o.also || []).map(text => later({ ...o, text }));
+    const first = linesOf(a), asFirst = asTimed(before, [again, after], first), quick = asQuick(first), later = o => quick(asFirst(anHourLater(linesOf(o), first))), more = o => (o.also || []).map(text => later({ ...o, text }));
     // A difference that isn't there each time the new version runs comes from luck.
     const shown = (lines, noise) => lineDiff(...[first, lines].map(l => settle(l, noise))).filter(l => l[0] !== ' ').length;
     const all = [first, later(c), later(b)];
