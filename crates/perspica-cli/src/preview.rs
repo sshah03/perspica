@@ -1239,12 +1239,13 @@ impl Runner {
         say("Copying both versions".into());
         let (old, new) = copies(root)?;
         let ids = build_ids(root, base, plan)?;
-        let built = [&old, &new].map(|d| built(d)).into_iter().zip(&ids).map(|(b, id)| b.is_some_and(|b| b.0 == *id)).collect::<Vec<_>>();
+        let wrote = [&old, &new].map(|d| built(d)).into_iter().zip(&ids).map(|(b, id)| b.filter(|b| b.0 == *id).map(|b| b.2)).collect::<Vec<_>>();
+        let built = wrote.iter().map(Option::is_some).collect::<Vec<_>>();
         git::copy_at(root, base, &old)?;
-        git::copy_now(root, &new, built[1])?;
-        for (dir, &built) in [&old, &new].into_iter().zip(&built) {
-            if built { git::put_built(dir)?; }
-            copy_scripts(root, dir, built).map_err(|e| format!("Couldn't copy .perspica: {e}"))?;
+        git::copy_now(root, &new, wrote[1].as_deref())?;
+        for (dir, wrote) in [&old, &new].into_iter().zip(&wrote) {
+            if wrote.is_some() { git::put_built(dir)?; }
+            copy_scripts(root, dir, wrote.as_deref()).map_err(|e| format!("Couldn't copy .perspica: {e}"))?;
             let _ = std::fs::remove_dir_all(dir.join(PICTURES));
             for path in &plan.share { share(root, dir, path)?; }
         }
@@ -1255,7 +1256,7 @@ impl Runner {
         };
         for (i, (dir, which)) in [(&old, "old"), (&new, "new")].into_iter().enumerate() {
             if built[i] { continue; }
-            let (_, began) = (std::fs::remove_file(built_file(dir)), Instant::now());
+            let (_, began, before) = (std::fs::remove_file(built_file(dir)), Instant::now(), loose(dir));
             for line in &plan.setup {
                 say(format!("Setting up the {which} version: {line}"));
                 let side = Side::new(dir)?;
@@ -1267,7 +1268,8 @@ impl Runner {
                 }
             }
             git::keep_built(dir)?;
-            let _ = std::fs::write(built_file(dir), serde_json::json!([ids[i], began.elapsed().as_secs()]).to_string());
+            let wrote: Vec<PathBuf> = loose(dir).into_iter().filter(|(f, now)| before.get(f) != Some(now)).map(|(f, _)| f).collect();
+            let _ = std::fs::write(built_file(dir), serde_json::json!([ids[i], began.elapsed().as_secs(), wrote]).to_string());
         }
         // Built again next time if it doesn't start, in case that's why.
         let unbuilt = |e: String| { for d in [&old, &new] { let _ = std::fs::remove_file(built_file(d)); } e };
@@ -1407,23 +1409,38 @@ fn copies_dir(root: &Path) -> Result<(PathBuf, PathBuf), String> {
     Ok((all, ours))
 }
 
-/// Beside a copy: what it was built from, and how many seconds that took.
 /// Scripts the checks use are the same ones for both versions. A build may have put something beside them,
-/// also in a folder of theirs, and that stays when it isn't built again.
-fn copy_scripts(root: &Path, dir: &Path, built: bool) -> std::io::Result<()> {
-    fn over(from: &Path, to: &Path) -> std::io::Result<()> {
+/// also in a folder of theirs, and that stays when it isn't built again. Someone who tried the build by hand
+/// has the same files in their own folder, and those don't take the place of what was built here.
+fn copy_scripts(root: &Path, dir: &Path, wrote: Option<&[PathBuf]>) -> std::io::Result<()> {
+    fn over(from: &Path, to: &Path, at: &Path, wrote: &[PathBuf]) -> std::io::Result<()> {
         let folder = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_dir());
+        if wrote.iter().any(|w| w == at) { return Ok(()); }
         if !folder(from) || !folder(to) { return git::copy_tree(from, to); }
-        for f in std::fs::read_dir(from)? { let f = f?; over(&f.path(), &to.join(f.file_name()))?; }
+        for f in std::fs::read_dir(from)? { let f = f?.file_name(); over(&from.join(&f), &to.join(&f), &at.join(&f), wrote)?; }
         Ok(())
     }
     let (from, to) = (root.join(".perspica"), dir.join(".perspica"));
-    if built { over(&from, &to) } else { git::copy_tree(&from, &to) }
+    match wrote { Some(wrote) => over(&from, &to, Path::new(".perspica"), wrote), None => git::copy_tree(&from, &to) }
 }
 
+/// The files in a copy that aren't in Git or are beside the scripts, each with its size and when it was written.
+fn loose(dir: &Path) -> std::collections::BTreeMap<PathBuf, (u64, Option<std::time::SystemTime>)> {
+    fn scripts(dir: &Path, at: &Path, all: &mut Vec<PathBuf>) {
+        for f in std::fs::read_dir(dir.join(at)).into_iter().flatten().flatten() {
+            let at = at.join(f.file_name());
+            if f.file_type().is_ok_and(|t| t.is_dir()) { scripts(dir, &at, all); } else { all.push(at); }
+        }
+    }
+    let mut all: Vec<PathBuf> = git::untracked(dir).unwrap_or_default().into_iter().map(PathBuf::from).collect();
+    scripts(dir, Path::new(".perspica"), &mut all);
+    all.into_iter().filter_map(|f| { let m = dir.join(&f).symlink_metadata().ok()?; Some((f, (m.len(), m.modified().ok()))) }).collect()
+}
+
+/// Beside a copy: what it was built from, how many seconds that took and which files that aren't in Git it wrote.
 fn built_file(dir: &Path) -> PathBuf { dir.with_extension("built") }
 
-fn built(dir: &Path) -> Option<(String, u64)> {
+fn built(dir: &Path) -> Option<(String, u64, Vec<PathBuf>)> {
     if !dir.join(".git").exists() { return None; }
     serde_json::from_str(&std::fs::read_to_string(built_file(dir)).ok()?).ok()
 }
@@ -1431,8 +1448,7 @@ fn built(dir: &Path) -> Option<(String, u64)> {
 /// What the old and the new copy are built from: the code, the commands and the files they share.
 fn build_ids(root: &Path, base: &str, plan: &Plan) -> Result<[String; 2], String> {
     let setup = Plan { setup: plan.setup.clone(), ..Default::default() };
-    // Copies from before 0.8.2 don't know what their build wrote, so they're built once more.
-    let mut how = format!("2\n{}", plan.setup.join("\n"));
+    let mut how = plan.setup.join("\n");
     for (name, text) in scripts(root, &setup) { how += &format!("\n{name}\n{text}"); }
     for path in &plan.share { how += &format!("\n{path} {}", git::file_id(&root.join(path))); }
     Ok([base.to_string(), git::now_id(root)?].map(|code| crate::saved::text_id(&format!("{code}\n{how}"))))
@@ -1605,8 +1621,11 @@ mod tests {
         git(&["commit", "-qm", "one"]);
         let base = String::from_utf8(std::process::Command::new("git").arg("-C").arg(&root).args(["rev-parse", "HEAD"]).output().unwrap().stdout).unwrap();
         write("src.txt", "two");
-        let plan: Plan = serde_json::from_value(serde_json::json!({ "setup": ["cp src.txt dist/out.txt && rm dist/gone.txt"],
-            "checks": [{ "title": "Read it", "command": "cat dist/out.txt; ls dist; echo worn > dist/out.txt" }] })).unwrap();
+        // Someone tried the build in their own folder first.
+        std::fs::create_dir(root.join(".perspica")).unwrap();
+        for f in [".perspica/app", "app"] { write(f, "by hand"); }
+        let plan: Plan = serde_json::from_value(serde_json::json!({ "setup": ["cp src.txt dist/out.txt && rm dist/gone.txt && cp src.txt .perspica/app && cp src.txt app"],
+            "checks": [{ "title": "Read it", "command": "cat dist/out.txt .perspica/app app; ls dist; echo worn > dist/out.txt" }] })).unwrap();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let said = || {
             let runner = Runner::default();
@@ -1615,9 +1634,9 @@ mod tests {
             [&r.checks[0].before, &r.checks[0].again, &r.checks[0].after].map(|o| o.text.trim().to_string())
         };
         let first = said();
-        assert_eq!((first[0].as_str(), first[2].as_str()), ("oneout.txt", "twoout.txt"));
+        assert_eq!((first[0].as_str(), first[2].as_str()), ("oneoneoneout.txt", "twotwotwoout.txt"));
         let second = said();
-        assert_eq!((second[0].as_str(), second[2].as_str()), ("oneout.txt", "twoout.txt"));
+        assert_eq!((second[0].as_str(), second[2].as_str()), ("oneoneoneout.txt", "twotwotwoout.txt"));
         let (old, _) = copies(&root).unwrap();
         std::fs::remove_dir_all(old.parent().unwrap()).unwrap();
         std::fs::remove_dir_all(&all).unwrap();
@@ -1679,16 +1698,16 @@ mod tests {
         std::fs::write(root.join(".perspica/start.sh"), "one").unwrap();
         std::fs::create_dir(root.join(".perspica/site")).unwrap();
         std::fs::write(root.join(".perspica/site/page.html"), "one").unwrap();
-        copy_scripts(&root, &copy, false).unwrap();
+        copy_scripts(&root, &copy, None).unwrap();
         std::fs::write(copy.join(".perspica/app"), "built").unwrap();
         std::fs::write(copy.join(".perspica/site/bundle.js"), "built").unwrap();
         std::fs::write(root.join(".perspica/site/page.html"), "two").unwrap();
         std::fs::write(root.join(".perspica/start.sh"), "two").unwrap();
-        copy_scripts(&root, &copy, true).unwrap();
+        copy_scripts(&root, &copy, Some(&[])).unwrap();
         assert_eq!(std::fs::read_to_string(copy.join(".perspica/start.sh")).unwrap(), "two");
         assert_eq!(std::fs::read_to_string(copy.join(".perspica/site/page.html")).unwrap(), "two");
         assert!(copy.join(".perspica/app").exists() && copy.join(".perspica/site/bundle.js").exists());
-        copy_scripts(&root, &copy, false).unwrap();
+        copy_scripts(&root, &copy, None).unwrap();
         assert!(!copy.join(".perspica/app").exists());
         std::fs::remove_dir_all(&all).unwrap();
     }
