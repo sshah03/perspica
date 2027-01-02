@@ -83,7 +83,9 @@ test('takes steps on a page of plain text, and runs an app that needs shared mem
         await page.until(`B.trying === '${title}' && !B.opening`);
         await press('.b-try [data-b="take"]');
         // The viewer is loaded again for the last one, and goes on by itself.
-        await page.until(`B.trying === '${title}' && B.took && !B.opening && B.states.length === 2 && B.states.every(s => s?.done || s?.stuck)`, 'both to end', 40000);
+        await page.until(`B.trying === '${title}' && B.took && !B.opening && B.states.length === 2 && B.states.every(s => s?.done || s?.stuck)`, 'both to end', 40000).catch(async e => {
+            throw new Error(`${e.message}. ${await page.run(`JSON.stringify({ states: B.states, trying: B.trying, took: B.took, opening: !!B.opening, error: B.openError, pending: B.pending, ports: B.data?.ports, urls: B.urls, apart: crossOriginIsolated, again: sessionStorage.getItem('preview-again') })`)}`);
+        });
         return page.run(`B.states.map(s => s.why || 'done')`);
     };
     assert.deepEqual(await both('Only text'), ['done', 'done']);
