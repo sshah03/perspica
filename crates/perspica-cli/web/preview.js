@@ -372,9 +372,12 @@ async function pictureDiff(before, again, after, ages = [], patch = null, moving
 
 const andList = (xs, max = 3) => { const s = xs.slice(0, max); if (xs.length > max) s.push(`${xs.length - max} more`); return s.length > 1 ? s.slice(0, -1).join(', ') + ' and ' + s.at(-1) : s[0] || ''; };
 
-function steadyDiff(a, b, c) {
-    const [inA, inB, inC] = [a, b, c].map(l => new Set(l));
-    return [...a.filter(l => inB.has(l) && !inC.has(l)).map(l => ['-', l]), ...c.filter(l => !inA.has(l) && !inB.has(l)).map(l => ['+', l])];
+/** What every run of the old version had and no run of the new one has, and the other way around. */
+function steadyDiff(olds, news) {
+    // A new line can have a part that varies too, like the time in a file name.
+    const own = news.slice(1).flatMap(l => noiseOf(news[0], l)), key = l => settle([l], own)[0];
+    const o = olds.map(l => new Set(l)), n = news.map(l => new Set(l)), keys = news.map(l => new Set(settle(l, own)));
+    return [...olds[0].filter(l => o.every(s => s.has(l)) && !n.some(s => s.has(l))).map(l => ['-', l]), ...news[0].filter(l => keys.every(s => s.has(key(l))) && !o.some(s => s.has(l))).map(l => ['+', l])];
 }
 
 const LABELED = /^(\s*)(\p{L}[\p{L}\p{N} _/().-]{0,40}):\s+(\S.*)$/u;
@@ -459,16 +462,16 @@ async function compareOutputs(before, again, after, common = new Set(), about = 
             noise.sort((a, b) => fixed(a) - fixed(b));
             runs = [runs[0], runs[1], [runs[2], ...more(after)].reduce((best, l) => shown(l, noise) < shown(best, noise) ? l : best)];
         }
-        return Object.assign(runs.map(l => settle(l, noise)), { noisy: noise.length > 0 });
+        return Object.assign(runs.map(l => settle(l, noise)), { noisy: noise.length > 0, olds: more(again).map(l => settle(l, noise)), news: (after.also?.length ? [all[2], ...more(after)] : []).map(l => settle(l, noise)) });
     };
     const same = ([a, b]) => a.join('\n') === b.join('\n');
     let runs = settled(all);
     // Some output never comes in the same order twice. Then only lines that are always there, or never were, count.
-    const unsteady = !same(runs);
+    const unsteady = !same(runs) || (!json && runs.olds.some(l => !same([runs[0], l])));
     // The last one in a list has no comma, and that's another one each time.
     if (unsteady && json) runs = settled(all.map(ls => ls.map(l => l.replace(/,$/, ''))));
     const [was, wasAgain, now] = runs;
-    let lines = unsteady ? steadyDiff(was, wasAgain, now) : lineDiff(was, now, before.kind === 'json' && after.kind === 'json');
+    let lines = unsteady ? steadyDiff([was, wasAgain, ...runs.olds], [now, ...runs.news]) : lineDiff(was, now, before.kind === 'json' && after.kind === 'json');
     if (shared) lines = lines.map(l => l[0] !== ' ' && !common.has(l.join('')) ? [' ', l[1]] : l);
     const usual = shared ? 0 : lines.filter(l => common.has(l.join(''))).length;
     if (usual) lines = lines.filter(l => !common.has(l.join('')) || l[0] === '+').map(l => common.has(l.join('')) ? [' ', l[1]] : l);

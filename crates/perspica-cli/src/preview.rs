@@ -175,7 +175,7 @@ pub struct Output {
     /// What such a page said a moment before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub earlier: Option<String>,
-    /// What a quick command printed in a few more runs, when it isn't the same twice.
+    /// What it said in more runs of the same version, when it isn't the same each time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also: Vec<String>,
     /// How a page looked after each step but the last, where the versions differ.
@@ -1281,7 +1281,8 @@ impl Runner {
         // One browser does all of it. What it keeps for one check is never seen by another.
         let mut browser = None;
         let stumbled = std::cell::RefCell::new(vec![]);
-        let mut pass = |dir: &Path, which: &str, earlier: &[Output], longest: &dyn Fn(usize) -> Option<u64>, worked: &dyn Fn(usize) -> bool, olds: &dyn Fn(usize) -> Option<[Output; 2]>, varies: &dyn Fn(usize, &Output) -> bool| -> Result<Vec<Output>, String> {
+        let unsure = std::cell::RefCell::new(std::collections::BTreeSet::new());
+        let mut pass = |dir: &Path, which: &str, earlier: &[Output], longest: &dyn Fn(usize) -> Option<u64>, worked: &dyn Fn(usize) -> bool, olds: &dyn Fn(usize) -> Option<[Output; 2]>, varies: &dyn Fn(usize, &Output) -> bool, done: &dyn Fn(usize) -> Option<Output>| -> Result<Vec<Output>, String> {
             let start = || {
                 let up = self.start_one(dir, plan, &http);
                 self.go_on()?;
@@ -1296,6 +1297,7 @@ impl Runner {
             let mut really = 0;
             plan.checks.iter().enumerate().map(|(i, c)| {
                 self.go_on()?;
+                if let Some(out) = done(i) { return Ok(out); }
                 // Every check begins with the same data, whatever the ones before it saved.
                 if saved {
                     say(format!("Starting the {which}, {} of {n}: {}", i + 1, c.title));
@@ -1319,7 +1321,7 @@ impl Runner {
                         let why = out.error.or(out.stuck).unwrap_or_else(|| tail(&out.text));
                         out = Output { first_try: Some(why), ..second };
                     } else { out.saved |= second.saved; }
-                } else if let Some(were) = olds(i).filter(|were| really < 3 && !were.iter().any(|was| out.same_as(was))) {
+                } else if let Some(were) = olds(i).filter(|were| really < 6 && !were.iter().any(|was| out.same_as(was))) {
                     // This isn't what the old version gave. Some apps do something else now and then, and some never
                     // draw the same thing twice, so it's looked at once more, until a few of them turned out to be real.
                     if out.saved {
@@ -1332,7 +1334,21 @@ impl Runner {
                         out = Output { differed_once: true, ..second };
                     } else {
                         out.saved |= second.saved;
-                        if were[0].image != were[1].image && !second.went_wrong(c) { out.image_again = second.image; }
+                        if !second.went_wrong(c) {
+                            unsure.borrow_mut().insert(i);
+                            out.image_again = second.image;
+                            if out.kind != "json" { out.also.push(second.text); }
+                            // The old version never gives the same, and the new one just did. That can be luck too.
+                            for _ in 0..2 {
+                                if out.kind != "page" || out.saved || were[0].text == were[1].text || !always_new(&were, &out) { break; }
+                                let more = side.as_ref().expect("started above").check(c, plan, &http, &mut browser, patience);
+                                self.go_on()?;
+                                out.saved |= more.saved;
+                                if more.went_wrong(c) { break; }
+                                out.image_again = more.image;
+                                out.also.push(more.text);
+                            }
+                        }
                         really += 1;
                     }
                 } else if out.kind != "page" && longest(i).is_some_and(|ms| out.ms > ms * 5 + 3000) {
@@ -1359,14 +1375,34 @@ impl Runner {
                 Ok(out)
             }).collect()
         };
-        let before = pass(&old, "old version", &[], &|_| None, &|_| false, &|_| None, &|_, _| false)?;
-        let again = pass(&old, "old version again", &before, &|_| None, &|_| false, &|_| None, &|i, o| o.status == before[i].status && o.text != before[i].text)?;
-        let after = pass(&new, "new version", &[], &|i| Some(before[i].ms.max(again[i].ms)), &|i| [&before, &again].iter().any(|o| !o[i].went_wrong(&plan.checks[i])),
+        let before = pass(&old, "old version", &[], &|_| None, &|_| false, &|_| None, &|_, _| false, &|_| None)?;
+        let mut again = pass(&old, "old version again", &before, &|_| None, &|_| false, &|_| None, &|i, o| o.status == before[i].status && o.text != before[i].text, &|_| None)?;
+        let mut after = pass(&new, "new version", &[], &|i| Some(before[i].ms.max(again[i].ms)), &|i| [&before, &again].iter().any(|o| !o[i].went_wrong(&plan.checks[i])),
             &|i| {
                 let (a, b) = (&before[i], &again[i]);
                 let look = if a.same_as(b) { plan.checks[i].expect != Some(Expect::Change) } else { a.image != b.image && (a.moving.is_empty() || b.moving.is_empty()) };
                 look.then(|| [a.clone(), b.clone()])
-            }, &|i, _| !again[i].also.is_empty())?;
+            }, &|i, _| !again[i].also.is_empty(), &|_| None)?;
+        // A clock can say the same twice, and so can a page that picks something by chance. When the new version
+        // keeps giving something else, the old one is asked once more, to see if it still gives the same as before.
+        for round in 0..3 {
+            // Once is enough, unless the new version is the one that says something else each time.
+            let ask: Vec<usize> = unsure.borrow().iter().copied().filter(|&i| again[i].also.is_empty() && (round == 0 || (before[i].same_as(&again[i]) && !after[i].also.is_empty() && !always_new(&[before[i].clone()], &after[i])))).collect();
+            let Some(&last) = ask.last() else { break };
+            // The checks before it run as well, since an app can remember them.
+            let more = pass(&old, "old version again", &before, &|_| None, &|_| false, &|_| None, &|_, _| false, &|i| (i > last).then(|| again[i].clone()));
+            self.go_on()?;
+            for (i, o) in more.into_iter().flatten().enumerate().filter(|(i, _)| ask.contains(i)) {
+                if o.went_wrong(&plan.checks[i]) || o.same_as(&before[i]) { continue; }
+                // The one that differs more says more, and its picture is the one to go by.
+                let words = |o: &Output| o.text.replace(|c: char| c.is_ascii_digit(), "");
+                let alike = before[i].same_as(&again[i]);
+                let other = if alike || (words(&before[i]) == words(&again[i]) && words(&before[i]) != words(&o)) { std::mem::replace(&mut again[i], o) } else { o };
+                if !alike && other.kind != "json" { again[i].also.push(other.text); }
+            }
+        }
+        // Only what never looks the same has use for another picture.
+        for (i, o) in after.iter_mut().enumerate() { if before[i].image == again[i].image { o.image_again = None; } }
         drop(browser);
         let seconds = started.elapsed().as_secs();
         // They stay up to be used by hand. The results are there even if this goes wrong.
@@ -1407,6 +1443,14 @@ fn copies_dir(root: &Path) -> Result<(PathBuf, PathBuf), String> {
     let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let ours = all.join(format!("{name}-{}", crate::saved::text_id(&root.display().to_string())));
     Ok((all, ours))
+}
+
+/// Whether a page says something in every run that the old version never said. Numbers don't count, since a time
+/// is another one in each run.
+fn always_new(were: &[Output], out: &Output) -> bool {
+    let lines = |t: &str| t.lines().map(|l| l.replace(|c: char| c.is_ascii_digit(), "")).collect::<std::collections::HashSet<_>>();
+    let (old, more) = (were.iter().map(|o| lines(&o.text)).collect::<Vec<_>>(), out.also.iter().map(|t| lines(t)).collect::<Vec<_>>());
+    lines(&out.text).iter().any(|l| !old.iter().any(|o| o.contains(l)) && more.iter().all(|m| m.contains(l)))
 }
 
 /// Scripts the checks use are the same ones for both versions. A build may have put something beside them,
@@ -1637,6 +1681,47 @@ mod tests {
         assert_eq!((first[0].as_str(), first[2].as_str()), ("oneoneoneout.txt", "twotwotwoout.txt"));
         let second = said();
         assert_eq!((second[0].as_str(), second[2].as_str()), ("oneoneoneout.txt", "twotwotwoout.txt"));
+        let (old, _) = copies(&root).unwrap();
+        std::fs::remove_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::remove_dir_all(&all).unwrap();
+    }
+
+    #[test]
+    fn knows_what_the_new_version_always_says() {
+        let page = |t: &str, also: &[&str]| Output { text: t.into(), also: also.iter().map(|s| s.to_string()).collect(), ..Default::default() };
+        let were = [page("Ad one\nSaved 1.png", &[]), page("Ad two\nSaved 2.png", &[])];
+        assert!(always_new(&were, &page("Ad three\nSaved 3.png", &["Ad three\nSaved 4.png"])));
+        assert!(!always_new(&were, &page("Ad three\nSaved 3.png", &["Ad four\nSaved 4.png"])));
+        assert!(!always_new(&were, &page("Ad two\nSaved 3.png", &["Ad two\nSaved 4.png"])));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn asks_the_old_version_again_before_it_believes_a_difference() {
+        let _turn = held(&TURN);
+        let all = std::env::temp_dir().join(format!("perspica-unsure-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&all);
+        let root = all.join("shop");
+        std::fs::create_dir_all(&root).unwrap();
+        let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&root).args(["-c", "user.name=t", "-c", "user.email=t@example.com"]).args(args).output().unwrap();
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(root.join("a.txt"), "one").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "one"]);
+        let base = String::from_utf8(git(&["rev-parse", "HEAD"]).stdout).unwrap();
+        std::fs::write(root.join("a.txt"), "two").unwrap();
+        // A clock that says the same in the first two runs, and something that's really different.
+        let clock = format!("echo x >> '{0}/runs'; n=$(wc -l < '{0}/runs'); echo \"It is 12:00:0$((n / 3))\"", all.display());
+        let plan: Plan = serde_json::from_value(serde_json::json!({ "checks": [{ "title": "Clock", "expect": "same", "command": clock }, { "title": "Read it", "expect": "same", "command": "cat a.txt" }] })).unwrap();
+        let runner = Runner::default();
+        assert!(runner.begin(runner.stops()));
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let r = runner.run(&root, base.trim(), &plan, "a".into(), false, rt.handle().clone()).unwrap().unwrap();
+        let said = |c: &Checked| [&c.before, &c.again, &c.after].map(|o| o.text.trim().to_string());
+        let [before, again, _] = said(&r.checks[0]);
+        assert_eq!(before, "It is 12:00:00");
+        assert_ne!(before, again);
+        assert_eq!(said(&r.checks[1]), ["one", "one", "two"]);
         let (old, _) = copies(&root).unwrap();
         std::fs::remove_dir_all(old.parent().unwrap()).unwrap();
         std::fs::remove_dir_all(&all).unwrap();

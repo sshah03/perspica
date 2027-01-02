@@ -36,9 +36,10 @@ test('every check starts with fresh data, and so do both versions afterwards', a
     const saved = (await behavior()).results.checks.slice(0, 4).map(c => [c.before, c.again, c.after].map(o => +/(\d+) saved/.exec(o.text)[1]));
     assert.deepEqual(saved, [[1, 1, 1], [0, 0, 0], [1, 1, 1], [0, 0, 0]]);
     // Two starts more in each of the three passes. A page that sends something by itself needs none. The new
-    // version differs at both checks that save, so each of them is started once more to be sure.
+    // version differs at both checks that save, so each of them is started once more to be sure, and the old
+    // version goes through all of it again.
     started = pids().length;
-    assert.equal(started, 3 * 3 + 2 + 2);
+    assert.equal(started, 3 * 3 + 2 + 2 + 3);
     assert.deepEqual(await notes(), [0, 0]);
     // Stop belongs to it everywhere. Start fresh is only where there is something to clear.
     assert.equal(await state(), 'Stop both versions');
