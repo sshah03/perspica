@@ -56,6 +56,34 @@ pub struct Seen {
     pub saved: bool,
 }
 
+/// A Mac's fields take these from the menu's commands and not from the keys. Copying and pasting aren't among them,
+/// since whoever runs the checks may have something on the clipboard.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn mac_command(held: i32, key: &str) -> Option<&'static str> {
+    const ALT: i32 = 1;
+    const CMD: i32 = 4;
+    const CMD_SHIFT: i32 = 12;
+    if key == "Backspace" && held & 7 == 0 { return Some("deleteBackward"); }
+    if !cfg!(target_os = "macos") { return None; }
+    Some(match (held, key) {
+        (CMD, "a") => "selectAll",
+        (CMD, "z") => "undo",
+        (CMD_SHIFT, "Z") => "redo",
+        (ALT, "Backspace") => "deleteWordBackward",
+        (ALT, "Delete") => "deleteWordForward",
+        (CMD, "Backspace") => "deleteToBeginningOfLine",
+        (CMD, "ArrowLeft") => "moveToLeftEndOfLine",
+        (CMD, "ArrowRight") => "moveToRightEndOfLine",
+        (CMD, "ArrowUp") => "moveToBeginningOfDocument",
+        (CMD, "ArrowDown") => "moveToEndOfDocument",
+        (CMD_SHIFT, "ArrowLeft") => "moveToLeftEndOfLineAndModifySelection",
+        (CMD_SHIFT, "ArrowRight") => "moveToRightEndOfLineAndModifySelection",
+        (CMD_SHIFT, "ArrowUp") => "moveToBeginningOfDocumentAndModifySelection",
+        (CMD_SHIFT, "ArrowDown") => "moveToEndOfDocumentAndModifySelection",
+        _ => return None,
+    })
+}
+
 /// What a page logged, as words. An object that stands for an error has them in its message.
 #[cfg_attr(not(unix), allow(dead_code))]
 fn logged(arg: &Value) -> String {
@@ -234,7 +262,7 @@ pub const HANDS: &str = r#"const keyOf = full => {
     if (held.shiftKey && key.length === 1) key = key.toUpperCase();
     const plain = /^[a-z0-9]$/i.test(key), up = key.toUpperCase();
     const keyCode = plain ? up.charCodeAt(0) : { Backspace: 8, Tab: 9, Enter: 13, Escape: 27, ' ': 32, PageUp: 33, PageDown: 34, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46 }[key] || 0;
-    return { key, code: plain ? (/\d/.test(key) ? 'Digit' : 'Key') + up : key === ' ' ? 'Space' : key.length > 1 ? key : '', keyCode, ...held };
+    return { key, code: plain ? (/\d/.test(key) ? 'Digit' : 'Key') + up : key === ' ' ? 'Space' : key.length > 1 ? key : '', keyCode, ...held, shortcut: !held.altKey && (mac ? held.metaKey && !held.ctrlKey : held.ctrlKey && !held.metaKey) };
 };
 /** The field to type in, when what was named is a component around one. */
 const isField = f => /^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName) || f.isContentEditable;
@@ -454,8 +482,7 @@ mod pipe {
             let mut e = json!({ "type": "keyDown", "key": key, "code": k["code"], "windowsVirtualKeyCode": k["keyCode"], "modifiers": held });
             // With only Shift held, or nothing, it's text.
             if held & 7 == 0 { if let Some(t) = if key == "Enter" { Some("\r") } else { Some(key).filter(|k| k.chars().count() == 1) } { e["text"] = t.into(); } }
-            // A Mac's fields take this one from the menu's command and not from the key.
-            if key == "Backspace" { e["commands"] = json!(["deleteBackward"]); }
+            if let Some(does) = mac_command(held, key) { e["commands"] = json!([does]); }
             self.call("Input.dispatchKeyEvent", e.clone())?;
             e["type"] = "keyUp".into();
             if let Some(o) = e.as_object_mut() { o.remove("text"); o.remove("commands"); }
