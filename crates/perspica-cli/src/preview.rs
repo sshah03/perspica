@@ -1382,7 +1382,7 @@ impl Runner {
                         let why = out.error.or(out.stuck).unwrap_or_else(|| tail(&out.text));
                         out = Output { first_try: Some(why), ..second };
                     } else { out.saved |= second.saved; }
-                } else if let Some(were) = olds(i).filter(|were| really < 6 && !were.iter().any(|was| out.same_as(was)) && (out.kind == "page" || out.kind == "image" || were[0].same_as(&were[1]) || moved(were, &out))) {
+                } else if let Some(were) = olds(i).filter(|were| really < 6 && (settles(were, &out) || (!were.iter().any(|was| out.same_as(was)) && (out.kind == "page" || out.kind == "image" || were[0].same_as(&were[1]) || moved(were, &out))))) {
                     // This isn't what the old version gave. Some apps do something else now and then, and some never
                     // draw the same thing twice, so it's looked at once more, until a few of them turned out to be real.
                     if out.saved {
@@ -1391,7 +1391,7 @@ impl Runner {
                     }
                     let second = side.as_ref().expect("started above").check(c, plan, &http, &mut browser, patience);
                     self.go_on()?;
-                    if were.iter().any(|was| second.same_as(was)) {
+                    if !settles(&were, &out) && were.iter().any(|was| second.same_as(was)) {
                         out = Output { differed_once: true, ..second };
                     } else {
                         out.saved |= second.saved;
@@ -1400,8 +1400,9 @@ impl Runner {
                             out.image_again = second.image;
                             if out.kind != "json" { out.also.push(second.text); } else { out.text = with_luck(&were, &out.text, &second.text); }
                             // The old version never gives the same, and the new one just did. That can be luck too.
-                            for _ in 0..2 {
-                                let open = match out.kind.as_str() { "page" => always_new(&were, &out), "text" | "json" => moved(&were, &out), _ => false };
+                            for n in 0..5 {
+                                // What varied before and was meant to change may not vary any more. That takes the most to be sure of.
+                                let open = settles(&were, &out) || n < 2 && match out.kind.as_str() { "page" => always_new(&were, &out), "text" | "json" => moved(&were, &out), _ => false };
                                 if were[0].text == were[1].text || !open { break; }
                                 if out.saved {
                                     drop(side.take());
@@ -1446,7 +1447,7 @@ impl Runner {
         let mut after = pass(&new, "new version", &[], &|i| Some(before[i].ms.max(again[i].ms)), &|i| [&before, &again].iter().any(|o| !o[i].went_wrong(&plan.checks[i])),
             &|i| {
                 let (a, b) = (&before[i], &again[i]);
-                let look = if a.same_as(b) || a.kind == "text" || a.kind == "json" { plan.checks[i].expect != Some(Expect::Change) } else { a.image != b.image && (a.moving.is_empty() || b.moving.is_empty()) };
+                let look = if plan.checks[i].expect == Some(Expect::Change) && letters(&a.text) != letters(&b.text) { true } else if a.same_as(b) || a.kind == "text" || a.kind == "json" { plan.checks[i].expect != Some(Expect::Change) } else { a.image != b.image && (a.moving.is_empty() || b.moving.is_empty()) };
                 look.then(|| [a.clone(), b.clone()])
             }, &|i, _| !again[i].also.is_empty(), &|_| None)?;
         // A clock can say the same twice, and so can a page that picks something by chance. When the new version
@@ -1514,6 +1515,20 @@ fn copies_dir(root: &Path) -> Result<(PathBuf, PathBuf), String> {
     let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let ours = all.join(format!("{name}-{}", crate::saved::text_id(&root.display().to_string())));
     Ok((all, ours))
+}
+
+fn letters(t: &str) -> String { t.replace(|c: char| c.is_ascii_digit(), "") }
+
+/// Whether fewer lines vary in the new version than in the old one, which is how a fix for something that only goes
+/// wrong now and then looks. Numbers don't count.
+fn settles(were: &[Output], out: &Output) -> bool {
+    if out.kind == "json" || were.iter().all(|o| letters(&o.text) == letters(&were[0].text)) { return false; }
+    let vary = |all: &[&String]| {
+        let all: Vec<Vec<String>> = all.iter().map(|t| t.lines().map(letters).collect()).collect();
+        all[0].iter().filter(|l| !all.iter().all(|o| o.contains(l))).count()
+    };
+    let (old, new): (Vec<_>, Vec<_>) = (were.iter().map(|o| &o.text).collect(), std::iter::once(&out.text).chain(&out.also).collect());
+    vary(&new) < vary(&old)
 }
 
 /// Whether a page says something in every run that the old version never said. Numbers don't count, since a time
@@ -1836,6 +1851,18 @@ mod tests {
         assert_eq!(said("tea v1-8a0c43e7f9cd4d9484d4ae8ef859a395940afb8f built 2026-12-31T13:47:29Z"), "tea v1-$COMMIT built $COMMIT_TIME");
         assert_eq!(said("v0.0.0-20261231134729-8a0c43e7f9cd+dirty, v1-3-g8a0c43e7"), "v0.0.0-$COMMIT_TIME-$COMMIT+dirty, v1-3-g$COMMIT");
         for other in ["8a0c43e8f9cd", "18a0c43e7", "8a0c43", "é8a0c43e7zé"] { assert_eq!(said(&format!("id {other}")), format!("id {other}")); }
+    }
+
+    #[test]
+    fn notices_what_does_not_vary_any_more() {
+        let says = |t: &str, also: &[&str]| Output { kind: "page".into(), text: t.into(), also: also.iter().map(|s| s.to_string()).collect(), ..Default::default() };
+        let were = [says("Teas\nat /leaf/\n10:01", &[]), says("Teas\nat /herb/\n10:02", &[])];
+        assert!(settles(&were, &says("Teas\nat /\n10:03", &["Teas\nat /\n10:04"])));
+        // Also when the old version was right once.
+        assert!(settles(&were, &says("Teas\nat /herb/\n10:03", &["Teas\nat /herb/\n10:04"])));
+        assert!(!settles(&were, &says("Teas\nat /\n10:03", &["Teas\nat /spice/\n10:04"])));
+        let steady = [says("Teas\n10:01", &[]), says("Teas\n10:02", &[])];
+        assert!(!settles(&steady, &says("Tea\n10:03", &[])));
     }
 
     #[test]

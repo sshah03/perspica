@@ -155,6 +155,16 @@ function withoutTicking(outs) {
     return outs.map((o, i) => ({ ...o, text: linesOf(o).map(l => always(ticks[i].get(l)) ? ticks[i].get(l) : l).join('\n') }));
 }
 
+/** What's the same in every run of the new version and varied in the old one. Numbers don't count. Null if there's
+    nothing like that. */
+function settledLines(olds, news) {
+    const bare = l => l.replace(/\d/g, ''), sets = outs => outs.map(o => new Set(linesOf(o).map(bare))), [were, are] = [sets(olds), sets(news)];
+    const always = (all, l) => all.every(s => s.has(bare(l))), now = l => bare(l).trim() && always(are, l) && !always(were, l), vary = (o, all) => linesOf(o).filter(l => !always(all, l)).length;
+    if (vary(news[0], are) >= vary(olds[0], were)) return null;
+    const lines = lineDiff(linesOf(olds[0]), linesOf(news[0])).flatMap(([k, l]) => k === '+' ? [[now(l) ? '+' : ' ', l]] : k === '-' ? always(were, l) ? [] : [['-', l]] : [[k, l]]);
+    return lines.some(l => l[0] === '+') ? lines : null;
+}
+
 function settle(lines, noise) {
     return lines.map(l => {
         const n = noise.find(n => n.of ? !n.always.has(l) && (!n.size || l.length === n.size) && n.of(l) === n.as : l.length >= n[0].length + n[1].length && l.startsWith(n[0]) && l.endsWith(n[1]));
@@ -554,6 +564,8 @@ async function compareOutputs(before, again, after, common = new Set(), about = 
         say.push(...heads.slice(0, 2).map(([k, was, is]) => was == null ? `The header ${code(`${k}: ${is}`, 90)} is new.` : is == null ? `The header ${code(k)} is gone.` : `The header ${code(k)} was ${code(was)}, now ${code(is)}.`));
         if (heads.length > 2) say.push(`${heads.length - 2} more header${pl(heads.length - 2)} ${heads.length === 3 ? 'is' : 'are'} different.`);
     }
+    // With this many tries, a line that's always there now and wasn't before didn't get there by luck.
+    const calm = say.length || edits.length || json || !(after.also?.length >= 5) ? null : settledLines([before, again, ...(again.also || []).map(text => ({ ...again, text }))], [after, ...after.also.map(text => ({ ...after, text }))]);
     if (edits.length && !unsteady && !turned && before.kind === 'json' && after.kind === 'json') {
         const f = fieldChanges(before, after, again), name = k => k ? code(k) : 'The answer';
         // An answer that's empty, or only one value, has no name for what's in it.
@@ -601,6 +613,10 @@ async function compareOutputs(before, again, after, common = new Set(), about = 
         if (read(come).length) say.push(`New ${where}: ${andList(read(come).map(line), 2)}.`);
         if (read(gone).length) say.push(`No longer ${where}: ${andList(read(gone).map(line), 2)}.`);
         drawn(come, 'new'); drawn(gone, 'gone');
+    } else if (calm) {
+        lines = calm;
+        const now = calm.filter(l => l[0] === '+').map(l => l[1].trim());
+        say.push(`${andList(now.map(l => code(l)), 2)} ${now.length === 1 ? 'is' : 'are'} there every time now. That varied before.`);
     } else if (pic?.boxes.length && !edits.length) say.push(`Looks different in ${pic.boxes.length === 1 ? 'one place' : `${pic.boxes.length} places`}.`);
     if (!edits.length && before.whole === again.whole && before.whole !== after.whole) say.push('It\'s different further on, past the part that\'s kept.');
     const codes = say.length || edits.length ? [] : codeChanges(before, again, after);
@@ -962,7 +978,7 @@ function previewFeedback(pictures = new Map()) {
         const note = previewMark(it).note, fresh = it.after.problems.filter(p => !it.before.problems.includes(p));
         const shots = pictures.get(it), spots = it.pic?.boxes.slice(0, 6).map(([x, y, X, Y]) => `${x},${y} to ${X},${Y}`);
         return [`## ${it.check.title}`, it.check.asked && `I asked for: ${it.check.asked}`, note && `What I want: ${note}`, how(it.check), also.length && `The same change is in: ${also.join(', ')}.`,
-            it.flag === 'missing' ? it.moves || it.shared ? words(it.summary) : 'This was meant to change, and it does the same as before.' : words(it.summary),
+            it.flag === 'missing' ? it.moves || it.shared ? words(it.summary) : it.varies ? 'This was meant to change. Apart from what varies each time, it does the same as before.' : 'This was meant to change, and it does the same as before.' : words(it.summary),
             edits && `What it did before (-) and does now (+):\n${edits}`,
             shots && `Look at ${shots[0]} (before) and ${shots[1]} (after). They differ at ${spots.join('; ')}, in pixels from the top left.`,
             it.after.error && `Now it fails with:\n${it.after.error}`, fresh.length && `New problems:\n${fresh.map(p => `- ${p}`).join('\n')}`,
@@ -1214,7 +1230,7 @@ function cardHtml(it) {
     return `<article class="b-card${m ? ' marked' : ''}" id="b-${it.i}">
         ${head}
         ${say(`${c.about ? `<p class="b-about">${esc(c.about)}</p>` : ''}${c.asked ? `<p class="b-asked">You asked for: ${esc(c.asked)}</p>` : it.flag === 'unexpected' ? '<p class="b-asked">This was meant to stay as it was.</p>' : ['missing', 'stopped'].includes(it.flag) ? '<p class="b-asked">This was meant to be different.</p>' : ''}${it.error ? note(`New error on the page: <code>${esc(truncate(it.error, 240))}</code>`, true) : ''}
-        ${it.summary || it.flag === 'missing' ? `<p class="b-sum">${it.summary || 'It works the same as before the change.'}</p>` : ''}
+        ${it.summary || it.flag === 'missing' ? `<p class="b-sum">${it.summary || (it.varies ? 'Apart from what varies each time, it works the same as before the change.' : 'It works the same as before the change.')}</p>` : ''}
         ${last ? note(`You said No to this last time${last.note ? `, and wrote “${esc(last.note)}”` : ''}. ${it.flag === 'same' ? 'The difference is gone.' : it.flag === 'missing' ? '' : 'It does something else now.'} <button class="link-btn" data-b="seen" data-i="${it.i}">Got it</button>`) : ''}
         ${m?.v === 'no' && B.data.results.saved_at > m.at ? note('It still does what it did when you called it wrong.') : ''}
         ${it.flag !== 'failed' && c.command && it.before.status && it.before.status === it.after.status ? note(`It ends with ${it.after.status} in both versions, which usually means it went wrong.`) : ''}
