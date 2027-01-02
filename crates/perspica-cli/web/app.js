@@ -723,7 +723,7 @@ function renderCheck() {
     const NOTES_SHOWN = 2;
     const shownNotes = S.checkOpen ? sortedNotes : sortedNotes.slice(0, NOTES_SHOWN);
     const TRIED_SHOWN = 5;
-    const triedRow = (it) => `<div class="check-row"><div class="check-body"><button class="link-btn" data-b="goto" data-i="${it.i}">${esc(it.check.title)}</button>${{ broke: ' is broken', missing: ' was meant to change and didn\'t' }[it.flag] || ''}</div></div>`;
+    const triedRow = (it) => `<div class="check-row"><div class="check-body"><button class="link-btn" data-b="goto" data-i="${it.i}">${esc(it.check.title)}</button>${{ broke: ' is broken', missing: ' was meant to change and didn\'t', stopped: ' can\'t be finished in the new version' }[it.flag] || ''}</div></div>`;
     const shut = S.checkShut, chev = '<span class="chev"></span>';
     const group = (key, label, hint, n, rows) => n ? `<div class="check-group${shut[key] ? ' shut' : ''}"><button class="check-sub" data-check-fold="${key}" aria-expanded="${!shut[key]}">${chev}${label} <span class="n">${n}</span><span class="hint">${hint}</span></button><div class="check-rows">${rows}</div></div>` : '';
     const more = (label) => `<button class="link-btn more" data-action="toggle-check">${label}</button>`;

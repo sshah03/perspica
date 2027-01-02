@@ -568,7 +568,7 @@ async function compareOutputs(before, again, after, common = new Set(), about = 
     if (slower || faster) say.push(`It took ${howLong(Math[slower ? 'max' : 'min'](before.ms, again.ms))} before and takes ${howLong(after.ms)} now.`);
     // Being faster by that much is news, and nothing to be asked about unless it was the point.
     const differs = say.length > (faster ? 1 : 0) || fresh.length > 0;
-    return { lines, pic, differs, faster, turned, error: after.kind === 'page' && fresh[0], broken: !!after.error || !!crash || (after.kind !== 'page' && fresh.length > 0) || (web && after.status >= 500 && !(before.status >= 500)), varies: runs.noisy || unsteady, unsteady, moves: !!moves, summary: say.map(t => t[0].toUpperCase() + t.slice(1)).join(' ').replace(/([.!?…])<\/code>\./g, '$1</code>') };
+    return { lines, pic, differs, faster, turned, stopped: !!after.stuck && !before.stuck, error: after.kind === 'page' && fresh[0], broken: !!after.error || !!crash || (after.kind !== 'page' && fresh.length > 0) || (web && after.status >= 500 && !(before.status >= 500)), varies: runs.noisy || unsteady, unsteady, moves: !!moves, summary: say.map(t => t[0].toUpperCase() + t.slice(1)).join(' ').replace(/([.!?…])<\/code>\./g, '$1</code>') };
 }
 
 /** Changes that are on several pages, like a version in the footer. */
@@ -584,7 +584,8 @@ function flagOf(cmp, expect) {
     // A new error on a page that was meant to change is shown there, and isn't the headline.
     if (cmp.broken || (cmp.error && expect !== 'change')) return 'broke';
     if (!cmp.differs) return expect !== 'change' ? 'same' : cmp.faster ? 'planned' : 'missing';
-    return expect === 'same' ? 'unexpected' : expect === 'change' ? 'planned' : 'differs';
+    // Nobody asks for steps that can't be finished. It may still be right, when something was meant to go.
+    return expect === 'same' ? 'unexpected' : expect === 'change' ? cmp.stopped ? 'stopped' : 'planned' : 'differs';
 }
 
 /** A mistake in here shouldn't look like there's no difference. */
@@ -655,7 +656,7 @@ async function compareAll() {
 }
 
 // What nobody said would happen comes before what was planned.
-const RANK = { broke: 0, unexpected: 1, missing: 2, differs: 3, planned: 4, failed: 5, same: 6 };
+const RANK = { broke: 0, unexpected: 1, stopped: 2, missing: 3, differs: 4, planned: 5, failed: 6, same: 7 };
 const previewMark = it => (S.progress.preview || {})[it.key];
 const previewOpen = () => B.items.filter(it => it.flag !== 'same' && it.flag !== 'failed' && !previewMark(it));
 /** Checks whose change is the very same one. */
@@ -1047,7 +1048,7 @@ function outputHtml(it) {
 
 // What each group is called.
 const FLAG = {
-    broke: 'Broken', unexpected: 'Unexpected differences', missing: 'Expected differences that are missing', differs: 'Differences nobody asked about',
+    broke: 'Broken', unexpected: 'Unexpected differences', stopped: 'Steps the new version can\'t finish', missing: 'Expected differences that are missing', differs: 'Differences nobody asked about',
     planned: 'Differences you asked for', failed: 'Couldn\'t be checked', same: 'The same as before',
 };
 /** Whoever reads a saved page isn't the one who asked. */
@@ -1154,7 +1155,7 @@ function cardHtml(it) {
     const note = (html, bad) => `<p class="b-last${bad ? ' bad' : ''}"><span class="ic">!</span><span>${html}</span></p>`;
     return `<article class="b-card${m ? ' marked' : ''}" id="b-${it.i}">
         ${head}
-        ${say(`${c.about ? `<p class="b-about">${esc(c.about)}</p>` : ''}${c.asked ? `<p class="b-asked">You asked for: ${esc(c.asked)}</p>` : it.flag === 'unexpected' ? '<p class="b-asked">This was meant to stay as it was.</p>' : it.flag === 'missing' ? '<p class="b-asked">This was meant to be different.</p>' : ''}${it.error ? note(`New error on the page: <code>${esc(truncate(it.error, 240))}</code>`, true) : ''}
+        ${say(`${c.about ? `<p class="b-about">${esc(c.about)}</p>` : ''}${c.asked ? `<p class="b-asked">You asked for: ${esc(c.asked)}</p>` : it.flag === 'unexpected' ? '<p class="b-asked">This was meant to stay as it was.</p>' : ['missing', 'stopped'].includes(it.flag) ? '<p class="b-asked">This was meant to be different.</p>' : ''}${it.error ? note(`New error on the page: <code>${esc(truncate(it.error, 240))}</code>`, true) : ''}
         ${it.summary || it.flag === 'missing' ? `<p class="b-sum">${it.summary || 'It works the same as before the change.'}</p>` : ''}
         ${last ? note(`You said No to this last time${last.note ? `, and wrote “${esc(last.note)}”` : ''}. ${it.flag === 'same' ? 'The difference is gone.' : it.flag === 'missing' ? '' : 'It does something else now.'} <button class="link-btn" data-b="seen" data-i="${it.i}">Got it</button>`) : ''}
         ${m?.v === 'no' && B.data.results.saved_at > m.at ? note('It still does what it did when you called it wrong.') : ''}
@@ -1178,6 +1179,7 @@ function verdict() {
     if (Object.keys(S.progress.preview || {}).length && B.items.some(previewMark) && !previewOpen().length) return wrong ? `That's all of them, and ${wrong} ${wrong === 1 ? 'is' : 'are'} wrong` : 'That\'s all of them, and you\'re fine with everything';
     if (n('broke')) say.push(`${n('broke')} ${n('broke') === 1 ? 'thing is' : 'things are'} broken`);
     if (n('unexpected')) say.push(`${n('unexpected')} unexpected difference${pl(n('unexpected'))}`);
+    if (n('stopped')) say.push(`${n('stopped')} check${pl(n('stopped'))} the new version can't finish`);
     if (n('missing')) say.push(`${n('missing')} expected difference${pl(n('missing'))} missing`);
     if (say.length) return andList(say);
     if (n('differs')) return S.static ? `${n('differs')} difference${pl(n('differs'))}` : `${n('differs')} difference${pl(n('differs'))} nobody asked about`;

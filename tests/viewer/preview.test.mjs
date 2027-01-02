@@ -341,6 +341,10 @@ test('an error only the new version has is a break, whatever was expected', asyn
     // A click that's no longer possible can be the point of the change.
     const stuck = "There's no #a to click.";
     assert.equal((await compare(page(), page(), page({ problems: [stuck], stuck }))).broken, false);
+    // It isn't listed as asked for, since a button can also be gone by accident.
+    const gone = o => compare(page(), page(), page({ problems: [stuck], stuck, ...o }));
+    assert.deepEqual([await flagged(await gone(), 'change'), await flagged(await gone(), 'same'), await flagged(await gone({ status: 500 }), 'change')], ['stopped', 'unexpected', 'broke']);
+    assert.equal(await flagged(await compare(page({ problems: [stuck], stuck }), page({ problems: [stuck], stuck }), page()), 'change'), 'planned');
 });
 
 test('a step is named after what is clicked, and not after where that is', async () => {
