@@ -77,6 +77,7 @@ createServer((q, r) => {
     // Goes wrong the same way everywhere, in the new version only.
     if (q.url.startsWith('/wrong')) { r.setHeader('Content-Type', 'text/html'); r.end('<!doctype html><p>' + q.url + '</p><script>if ("${title}" !== "Shop") setTimeout(() => { throw new Error("The basket is missing") })</script>'); return; }
     // The list comes first and its numbers a moment later, as in many apps.
+    if (q.url === '/breaks') { r.setHeader('Content-Type', 'text/html'); r.end('<!doctype html><p>Tea</p><script>menu.textContent = "Green"</script>'); return; }
     if (q.url === '/late') { r.setHeader('Content-Type', 'text/html'); r.end('<ul><li>One <b>0</b></li><li>Two <b>0</b><i>of 9</i></li></ul><script>setTimeout(() => document.querySelectorAll("b").forEach((b, i) => b.textContent = 7 + i), 500)</script>'); return; }
     // Notes are kept for as long as the app runs.
     if (q.url === '/notes') { if (q.method === 'POST') notes++; r.setHeader('Content-Type', 'text/html'); r.end('<!doctype html><h1>${title} notes</h1><p id="n">' + notes + ' saved</p><button onclick="fetch(\\'/notes\\', { method: \\'POST\\' }).then(() => location.reload())" style="font:20px sans-serif">Add note</button>'); return; }
