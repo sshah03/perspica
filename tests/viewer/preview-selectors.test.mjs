@@ -37,6 +37,18 @@ test('waits for words until they can be seen', async () => {
     assert.deepEqual(after.map(o => /never appeared/.test(o.stuck)), [false, false, false, true, true, false, false, true]);
 });
 
+test('says what went wrong on a page where a step got stuck', async () => {
+    write('.perspica/preview.json', JSON.stringify({ ...plan, checks: [{ title: 'Breaks', expect: 'same', page: '/breaks', steps: [{ wait: 'text=Green' }] }] }));
+    assert.equal((await run((await behavior()).plan_id)).status, 200);
+    await page.reload();
+    await page.until(`document.querySelector('[data-b="fold"]')`);
+    await page.run(`document.querySelector('.b-error') || document.querySelector('[data-b="fold"]').click()`);
+    await page.until(`document.querySelector('.b-error')`);
+    const why = /text=Green never appeared\.\nThe page had an error: ReferenceError: menu is not defined/;
+    assert.match(await page.run(`document.querySelector('.b-error').textContent`), why);
+    assert.match(await page.run('brokenChecks()'), why);
+});
+
 test('an app that ends as it starts gets a second try, and it says so', async () => {
     // Fails the first time in each copy, and never again.
     const run1 = '[ -e tried ] || { touch tried; echo no luck; exit 1; }; exec node app.mjs';

@@ -925,9 +925,15 @@ async function copyPlain(text) {
 
 const toRepair = () => ordered().filter(it => it.flag === 'failed' || previewMark(it)?.v === 'check');
 
+/** Why a check got through in neither version, with the errors of the page. They often say what a step waited for. */
+function whyFailed(it) {
+    const errors = [...new Set(it.after.problems || [])].filter(p => p !== it.after.stuck && !it.failed.includes(p)).slice(0, 3);
+    return [it.failed, ...errors.map(p => `The page had an error: ${truncate(p, 400)}`)].join('\n');
+}
+
 /** The checks that got through in neither version or were called wrong themselves, for the agent to fix. */
 function brokenChecks() {
-    const all = toRepair().map(it => `## ${it.check.title}\n${it.failed || `This check is wrong.${previewMark(it).note ? ` ${previewMark(it).note}` : ''}`}\n${it.failed && it.after.kind === 'page' && it.after.text ? `The page said:\n${it.after.text.replace(/\n\s*\n/g, '\n').slice(0, 800)}\n` : ''}`);
+    const all = toRepair().map(it => `## ${it.check.title}\n${it.failed ? whyFailed(it) : `This check is wrong.${previewMark(it).note ? ` ${previewMark(it).note}` : ''}`}\n${it.failed && it.after.kind === 'page' && it.after.text ? `The page said:\n${it.after.text.replace(/\n\s*\n/g, '\n').slice(0, 800)}\n` : ''}`);
     return `${all.length === 1 ? 'This check' : 'These checks'} in ${B.data.file} ${all.length === 1 ? 'doesn\'t' : 'don\'t'} work. The code from before the change and after it both ran. Fix the checks and not the code, and don't run them yourself.\n\n${all.join('\n')}`;
 }
 
@@ -1088,7 +1094,7 @@ const whatItIs = c => c?.command ? '<span class="muted">what the script printed<
 
 function outputHtml(it) {
     const pictures = it.before.image && it.after.image, fold = (label, html) => `<details class="b-words"><summary>${label}</summary>${html}</details>`;
-    if (it.failed) return `<pre class="b-error">${esc(it.failed)}</pre>${it.after.image ? fold('Where it stopped', shotsHtml({ ...it, pic: null })) : ''}`;
+    if (it.failed) return `<pre class="b-error">${esc(whyFailed(it))}</pre>${it.after.image ? fold('Where it stopped', shotsHtml({ ...it, pic: null })) : ''}`;
     if (it.after.error) return `<pre class="b-error">${esc(it.after.error)}</pre>${it.before.error ? '' : fold('What it did before', it.before.image ? `<div class="b-shots"><figure><div class="b-shot"><div><img src="data:image/png;base64,${it.before.image}" alt="Before"></div></div></figure></div>` : oneHtml(linesOf(it.before).slice(0, 60), 'Before'))}`;
     const edits = it.lines.some(l => l[0] !== ' '), what = whatItIs(it.check), whole = () => sidesHtml(it.lines.slice(0, 60).map(l => [' ', l[1]]), 3, what);
     if (pictures) return (it.pic?.boxes.length || edits ? shotsHtml(it) : fold('The page', shotsHtml(it))) + (edits ? fold('What the page says', sidesHtml(it.lines, 1)) : '');
