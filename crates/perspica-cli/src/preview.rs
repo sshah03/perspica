@@ -212,6 +212,13 @@ pub struct Output {
     saved: bool,
 }
 
+/// What a command ended with. One that a signal ended, as a crash does, gets the number a shell gives it.
+fn ended_with(status: std::process::ExitStatus) -> Option<i64> {
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) { return Some(128 + i64::from(signal)); }
+    status.code().map(i64::from)
+}
+
 impl Output {
     /// It didn't get through, or the app failed at it.
     fn went_wrong(&self, check: &Check) -> bool {
@@ -497,7 +504,7 @@ impl Place {
             };
             let (text, whole) = read_text(&log);
             let kind = if text.trim_start().starts_with(['{', '[']) && serde_json::from_str::<serde_json::Value>(&text).is_ok() { "json" } else { "text" };
-            Ok(Output { status: status.code().map(i64::from), kind: kind.into(), text, whole, ..Default::default() })
+            Ok(Output { status: ended_with(status), kind: kind.into(), text, whole, ..Default::default() })
         })();
         let _ = std::fs::remove_file(&log);
         Output { ms: started.elapsed().as_millis() as u64, ..result.unwrap_or_else(Output::failed) }
@@ -1507,6 +1514,9 @@ mod tests {
         // One that doesn't listen, as a server that takes its time to stop.
         let o = place().run("(trap '' TERM; sleep 60) & echo $!", Duration::from_secs(5));
         assert!(gone(&o.text), "{} is still running", o.text);
+
+        // A crash ends with the same number, whether or not a shell is around it.
+        for line in ["kill -SEGV $$", "sh -c 'kill -SEGV $$'; exit $?"] { assert_eq!(place().run(line, Duration::from_secs(5)).status, Some(139)); }
 
         // What a step starts is there for the next one, and ends with the version it was for.
         let side = Side { place: place(), app: None, stop: None, sessions: Default::default(), refused: Default::default() };
