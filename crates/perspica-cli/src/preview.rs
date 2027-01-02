@@ -198,6 +198,9 @@ pub struct Output {
     /// Numbers on a page, with the words beside each.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub values: Vec<(String, String)>,
+    /// What time it was when a page was looked at, in minutes of the day, here and in UTC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<[u16; 2]>,
     /// A sum of all of it, when `text` is only the start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub whole: Option<String>,
@@ -586,7 +589,7 @@ impl Side {
                 Way::Request { request } => http.send(&self.url(""), request, &session).map(|o| Output { saved: !request.only_reads(), ..o }),
                 Way::Page { page, steps, size } => {
                     let seen = self.visit(page, steps, *size, &session, browser, patience)?;
-                    Ok(Output { kind: "page".into(), status: seen.status, text: seen.text, earlier: seen.earlier, image: Some(seen.image), moving: seen.moving, shots: seen.shots.into_iter().map(Some).collect(), problems: seen.problems, stuck: seen.failed, stuck_at: seen.failed_at, ages: seen.ages, values: seen.values, saved: seen.saved, ..Default::default() })
+                    Ok(Output { kind: "page".into(), status: seen.status, text: seen.text, earlier: seen.earlier, image: Some(seen.image), moving: seen.moving, shots: seen.shots.into_iter().map(Some).collect(), problems: seen.problems, stuck: seen.failed, stuck_at: seen.failed_at, ages: seen.ages, values: seen.values, clock: seen.clock, saved: seen.saved, ..Default::default() })
                 }
             }
         })();

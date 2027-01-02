@@ -280,6 +280,13 @@ test('what changes by itself while a page is watched is left out', async () => {
     // Only the new version's words change by themselves here.
     const quiet = { kind: 'page', status: 200, text: 'Ready' };
     assert.equal((await compare(quiet, quiet, page('Loading 1', 'Loading 2'))).differs, true);
+    // A message with the time it was sent, and a closing time.
+    const sent = (at, closes = '18:00', say = 'Milk?') => ({ kind: 'page', status: 200, clock: [17 * 60 + at, 16 * 60 + at], text: `${say}\n17:${at}\nSent at 5:${at} PM\nCloses at ${closes}` });
+    assert.equal((await compare(sent(35), sent(36), sent(37))).differs, false);
+    assert.equal((await compare(sent(36), sent(36), sent(37))).differs, false);
+    assert.equal((await compare(sent(36), sent(36), sent(37, '17:00'))).summary, 'Closes at 18:00 is now Closes at 17:00.');
+    assert.equal((await compare(sent(36), sent(36), sent(37, '18:00', 'Tea?'))).summary, 'Milk? is now Tea?');
+    assert.equal((await compare(...[35, 35, 37].map(at => ({ ...sent(at), clock: undefined })))).differs, true);
     // A line that's only a clock, next to a closing time.
     const clock = t => ({ kind: 'page', status: 200, text: `${t}\n18:00:00` });
     assert.equal((await compare(clock('19:42:23.588211'), clock('19:43:01.247928'), clock('19:43:44.775006'))).differs, false);

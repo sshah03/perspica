@@ -52,6 +52,8 @@ pub struct Seen {
     pub ages: Vec<[i64; 4]>,
     /// Numbers on the page and the words beside each, like "Payment webhook" and "80%".
     pub values: Vec<(String, String)>,
+    /// What time it was, in minutes of the day, here and in UTC.
+    pub clock: Option<[u16; 2]>,
     /// The steps may have saved something.
     pub saved: bool,
 }
@@ -103,8 +105,10 @@ const AGES: &str = r#"(() => {
     const out = [], age = /^\W*(just )?now\W*$|\b(an?|a few|\d+) ?(s|m|h|secs?|mins?|hrs?|seconds?|minutes?|hours?|moments?)\.? ago\b|\b\d{1,2}:\d\d:\d\d\b|\b\d+(\.\d+)? ?(ms|\u00b5s)\b/i;
     // A date and time from the last hour, also in a file name. Older ones stay what they are.
     const stamp = /\b(\d{4})-?(\d\d)-?(\d\d)[T _-]{0,2}(\d\d)[:.-]?(\d\d)/, recent = t => { const m = stamp.exec(t)?.slice(1).map(Number); return !!m && [new Date(m[0], m[1] - 1, m[2], m[3], m[4]).getTime(), Date.UTC(m[0], m[1] - 1, m[2], m[3], m[4])].some(at => Math.abs(Date.now() - at) < 36e5); };
+    // The time it is now, without the seconds.
+    const d = new Date(), now = [d.getHours() * 60 + d.getMinutes(), d.getUTCHours() * 60 + d.getUTCMinutes()], current = t => { const m = /^\W*(\d{1,2}):(\d\d)( ?[ap]\.?m\.?)?\W*$/i.exec(t); return !!m && now.some(at => (at - m[1] * 60 - m[2] + 1440) % 720 < 3); };
     const walk = n => {
-        if (n.nodeType === 3 && n.data.length < 80 && (age.test(n.data) || recent(n.data))) {
+        if (n.nodeType === 3 && n.data.length < 80 && (age.test(n.data) || recent(n.data) || current(n.data))) {
             const r = document.createRange(); r.selectNodeContents(n);
             for (const b of r.getClientRects()) if (b.width) out.push([b.left + scrollX, b.top + scrollY, b.right + scrollX, b.bottom + scrollY].map(Math.round));
         }
@@ -629,11 +633,12 @@ mod pipe {
             for s in self.said.drain(..) { text.push_str(&format!("\n(asked or said: {s})")); }
             let ages = serde_json::from_value(self.eval(AGES)?).unwrap_or_default();
             let values = serde_json::from_value(self.eval(VALUES)?).unwrap_or_default();
+            let clock = serde_json::from_value(self.eval("(() => { const d = new Date(); return [d.getHours() * 60 + d.getMinutes(), d.getUTCHours() * 60 + d.getUTCMinutes()]; })()")?).ok();
             let status = self.status;
             let mut problems = std::mem::take(&mut self.errors);
             problems.extend(failed.clone());
             let saved = acted && self.sent || look.steps.iter().any(|s| s.command.is_some());
-            Ok(Seen { image, moving, shots, text, earlier, problems, failed, failed_at, status, ages, values, saved })
+            Ok(Seen { image, moving, shots, text, earlier, problems, failed, failed_at, status, ages, values, clock, saved })
         }
 
         /// Reads what Chrome has to say for a moment.
