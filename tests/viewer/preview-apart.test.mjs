@@ -94,13 +94,14 @@ test('clicks, types and moves around in a run and in App the way a person would'
     assert.equal(await page.run(`B.items.find(i => i.check.title === 'Keys').flag`), 'same');
 });
 
-test('a page keeps its cookies in App when it loads parts of itself', async () => {
-    write('.perspica/preview.json', JSON.stringify({ ...plan, checks: [{ title: 'Parts', page: '/parts', steps: [{ wait: 'text=Known' }] }] }));
+test('a page keeps its cookies in App when it loads parts of itself, and may do what it may elsewhere', async () => {
+    write('.perspica/preview.json', JSON.stringify({ ...plan, checks: [{ title: 'Parts', page: '/parts', steps: [{ wait: 'text=Known' }] }, { title: 'Allowed', page: '/may', steps: [{ wait: 'text=May do it all' }] }] }));
     assert.equal((await run((await behavior()).plan_id)).status, 200);
     assert.equal((await behavior()).results.checks[0].after.stuck, undefined);
     await page.reload();
     await page.until('B.data?.plan');
     assert.deepEqual((await open('/parts', 'Parts')).map(s => [s.done, s.why]), [[true, undefined], [true, undefined]]);
+    assert.deepEqual((await open('/may', 'Allowed')).map(s => s.done), [true, true]);
 });
 
 test("doesn't take a second time that went wrong for what differs every time", async () => {
