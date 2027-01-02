@@ -1236,6 +1236,7 @@ impl Runner {
         git::copy_at(root, base, &old)?;
         git::copy_now(root, &new, built[1])?;
         for (dir, &built) in [&old, &new].into_iter().zip(&built) {
+            if built { git::put_built(dir)?; }
             copy_scripts(root, dir, built).map_err(|e| format!("Couldn't copy .perspica: {e}"))?;
             let _ = std::fs::remove_dir_all(dir.join(PICTURES));
             for path in &plan.share { share(root, dir, path)?; }
@@ -1258,6 +1259,7 @@ impl Runner {
                     return Err(format!("Setting up the {which} version failed at `{line}`.{works}\n{}{}", o.error.unwrap_or_else(|| tail(&o.text)), hint()));
                 }
             }
+            git::keep_built(dir)?;
             let _ = std::fs::write(built_file(dir), serde_json::json!([ids[i], began.elapsed().as_secs()]).to_string());
         }
         // Built again next time if it doesn't start, in case that's why.
@@ -1413,7 +1415,8 @@ fn built(dir: &Path) -> Option<(String, u64)> {
 /// What the old and the new copy are built from: the code, the commands and the files they share.
 fn build_ids(root: &Path, base: &str, plan: &Plan) -> Result<[String; 2], String> {
     let setup = Plan { setup: plan.setup.clone(), ..Default::default() };
-    let mut how = plan.setup.join("\n");
+    // Copies from before 0.8.2 don't know what their build wrote, so they're built once more.
+    let mut how = format!("2\n{}", plan.setup.join("\n"));
     for (name, text) in scripts(root, &setup) { how += &format!("\n{name}\n{text}"); }
     for path in &plan.share { how += &format!("\n{path} {}", git::file_id(&root.join(path))); }
     Ok([base.to_string(), git::now_id(root)?].map(|code| crate::saved::text_id(&format!("{code}\n{how}"))))
@@ -1567,6 +1570,41 @@ mod tests {
         let began = Instant::now();
         side.start(&start, false, &http).unwrap();
         assert!(began.elapsed() < Duration::from_secs(20));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runs_what_was_built_every_time() {
+        let _turn = held(&TURN);
+        let all = std::env::temp_dir().join(format!("perspica-built-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&all);
+        let root = all.join("shop");
+        std::fs::create_dir_all(root.join("dist")).unwrap();
+        let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&root).args(["-c", "user.name=t", "-c", "user.email=t@example.com"]).args(args).output().unwrap().status.success());
+        let write = |f: &str, t: &str| std::fs::write(root.join(f), t).unwrap();
+        // What's built is in Git as well, and nobody has built it for a while.
+        git(&["init", "-q", "-b", "main"]);
+        for (f, t) in [("src.txt", "one"), ("dist/out.txt", "stale"), ("dist/gone.txt", "stale")] { write(f, t); }
+        git(&["add", "."]);
+        git(&["commit", "-qm", "one"]);
+        let base = String::from_utf8(std::process::Command::new("git").arg("-C").arg(&root).args(["rev-parse", "HEAD"]).output().unwrap().stdout).unwrap();
+        write("src.txt", "two");
+        let plan: Plan = serde_json::from_value(serde_json::json!({ "setup": ["cp src.txt dist/out.txt && rm dist/gone.txt"],
+            "checks": [{ "title": "Read it", "command": "cat dist/out.txt; ls dist; echo worn > dist/out.txt" }] })).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let said = || {
+            let runner = Runner::default();
+            assert!(runner.begin(runner.stops()));
+            let r = runner.run(&root, base.trim(), &plan, "a".into(), false, rt.handle().clone()).unwrap().unwrap();
+            [&r.checks[0].before, &r.checks[0].again, &r.checks[0].after].map(|o| o.text.trim().to_string())
+        };
+        let first = said();
+        assert_eq!((first[0].as_str(), first[2].as_str()), ("oneout.txt", "twoout.txt"));
+        let second = said();
+        assert_eq!((second[0].as_str(), second[2].as_str()), ("oneout.txt", "twoout.txt"));
+        let (old, _) = copies(&root).unwrap();
+        std::fs::remove_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::remove_dir_all(&all).unwrap();
     }
 
     #[test]
