@@ -123,6 +123,19 @@ function noiseOf(a, b) {
     return out;
 }
 
+/** The same outputs without the lines that changed while each page was being watched, like a progress bar. They have to
+    have the same words every time, since something else can be wrong in a line that moves. */
+function withoutTicking(outs) {
+    if (!outs.every(o => o.earlier)) return outs;
+    const words = l => (l.match(/\p{L}+/gu) || []).join(' ');
+    const ticks = outs.map(o => {
+        const then = linesOf({ ...o, text: o.earlier }), now = linesOf(o);
+        return new Map(then.length !== now.length ? [] : now.flatMap((l, i) => l !== then[i] && words(l) === words(then[i]) ? [[l, `${words(l)} ${VARIES}`.trim()]] : []));
+    });
+    const always = l => ticks.every(t => [...t.values()].includes(l));
+    return outs.map((o, i) => ({ ...o, text: linesOf(o).map(l => always(ticks[i].get(l)) ? ticks[i].get(l) : l).join('\n') }));
+}
+
 function settle(lines, noise) {
     return lines.map(l => {
         const n = noise.find(n => n.of ? !n.always.has(l) && (!n.size || l.length === n.size) && n.of(l) === n.as : l.length >= n[0].length + n[1].length && l.startsWith(n[0]) && l.endsWith(n[1]));
@@ -374,8 +387,10 @@ const andList = (xs, max = 3) => { const s = xs.slice(0, max); if (xs.length > m
 
 /** What every run of the old version had and no run of the new one has, and the other way around. */
 function steadyDiff(olds, news) {
-    // A new line can have a part that varies too, like the time in a file name.
-    const own = news.slice(1).flatMap(l => noiseOf(news[0], l)), key = l => settle([l], own)[0];
+    // A new line can have a part that varies too, like the time in a file name. Two tips that begin with the same words
+    // are two lines.
+    const mostly = n => n.of || news[0].some(l => l.startsWith(n[0]) && l.endsWith(n[1]) && (n[0].length + n[1].length) * 2 >= l.length);
+    const own = news.slice(1).flatMap(l => noiseOf(news[0], l)).filter(mostly), key = l => settle([l], own)[0];
     const o = olds.map(l => new Set(l)), n = news.map(l => new Set(l)), keys = news.map(l => new Set(settle(l, own)));
     return [...olds[0].filter(l => o.every(s => s.has(l)) && !n.some(s => s.has(l))).map(l => ['-', l]), ...news[0].filter(l => keys.every(s => s.has(key(l))) && !o.some(s => s.has(l))).map(l => ['+', l])];
 }
@@ -445,11 +460,12 @@ async function compareOutputs(before, again, after, common = new Set(), about = 
     const json = [before, again, after].every(o => o.kind === 'json' && !o.error);
     if (json) try { const vs = oneOrder([before, again, after].map(o => JSON.parse(o.text))); [before, again, after] = [before, again, after].map((o, i) => ({ ...o, text: JSON.stringify(vs[i]) })); } catch { /* it was cut off */ }
     [again, after] = [again, after].map(o => upSince(o, before));
+    const seen = [before, again, after], [a, c, b] = withoutTicking(seen);
     // The same lines in another order isn't text that varies.
-    const first = linesOf(before), later = o => anHourLater(linesOf(o), first), more = o => (o.also || []).map(text => later({ ...o, text }));
+    const first = linesOf(a), later = o => anHourLater(linesOf(o), first), more = o => (o.also || []).map(text => later({ ...o, text }));
     // A difference that isn't there each time the new version runs comes from luck.
     const shown = (lines, noise) => lineDiff(...[first, lines].map(l => settle(l, noise))).filter(l => l[0] !== ' ').length;
-    const all = [first, later(again), later(after)];
+    const all = [first, later(c), later(b)];
     // What changed while the old version was only being watched, both times, goes on by itself.
     const byItself = ([a, b]) => a.filter(n => b.some(m => n.of ? n.of === m.of && n.as === m.as : n[0] === m[0] && n[1] === m[1]));
     const ticking = byItself([before, again].map(o => o.earlier ? noiseOf(linesOf({ ...o, text: o.earlier }), linesOf(o)) : []));
@@ -507,8 +523,12 @@ async function compareOutputs(before, again, after, common = new Set(), about = 
         if (heads.length > 2) say.push(`${heads.length - 2} more header${pl(heads.length - 2)} ${heads.length === 3 ? 'is' : 'are'} different.`);
     }
     if (edits.length && !unsteady && !turned && before.kind === 'json' && after.kind === 'json') {
-        const f = fieldChanges(before, after, again);
-        if (f.changed.length && f.changed.length <= 2) say.push(...f.changed.map(k => { const v = f.value(k), [was, is] = aimed(v); return v.some(x => x.length > 120) ? `${code(k)} is different.` : was === is ? `${code(k)} has other values.` : `${code(k)} was ${code(was)}, now ${code(is)}.`; }));
+        const f = fieldChanges(before, after, again), name = k => k ? code(k) : 'The answer';
+        // An answer that's empty, or only one value, has no name for what's in it.
+        const [alone, now] = [f.removed, f.added].map(ks => ks.includes('') && ks.splice(ks.indexOf(''), 1).length > 0), [had, has] = f.value('').map(v => ['{}', '[]'].includes(v) ? 'empty' : code(v));
+        if (alone) say.push(`The answer was ${had} before.`);
+        if (now) say.push(`The answer is ${has} now.`);
+        if (f.changed.length && f.changed.length <= 2) say.push(...f.changed.map(k => { const v = f.value(k), [was, is] = aimed(v); return v.some(x => x.length > 120) ? `${name(k)} is different.` : was === is ? `${name(k)} has other values.` : `${name(k)} was ${code(was)}, now ${code(is)}.`; }));
         else {
             if (f.changed.length) say.push(`${andList(f.changed.map(k => code(k)))} have other values.`);
         }
