@@ -21,7 +21,7 @@ A check is one thing someone does with your product, such as adding a payment or
 
 perspica shows you every command in the file before it runs them for the first time, and again when they change. Read them first. They run on your machine and can do anything a command you type can do.
 
-"Run all checks" uses no tokens. The old version runs twice, so perspica can leave out what differs every time, like clock times and random ids. The new version runs once, and some checks that come out different or fail get a second try. After a check that saves something, both versions start again with fresh data.
+"Run all checks" uses no tokens. The old version runs twice, so perspica can leave out what differs every time, like clock times and random ids. The new version runs once, and some checks that come out different or fail get a second try. A quick command whose output varies runs three more times in each version, when the checks don't need your app to be running. After a check that saves something, both versions start again with fresh data.
 
 The results are grouped by whether you wanted the difference. The ones nobody expected come first. For each difference, answer whether it's what you want. What you turn down can be copied as a prompt for your agent.
 
